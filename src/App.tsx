@@ -88,6 +88,7 @@ import { VehicleInfoDashboard } from './components/VehicleInfoDashboard';
 import { ServicingDashboard } from './components/ServicingDashboard';
 import { SalesGoodwillView } from './components/SalesGoodwillView';
 import { SpeedometerBootLoader } from './components/SpeedometerBootLoader';
+import { HeaderExcavatorDiorama } from './components/HeaderExcavatorDiorama';
 
 type ActiveTab =
   | 'dashboard'
@@ -106,9 +107,13 @@ const NAV_ITEMS: { id: ActiveTab; label: string }[] = [
   { id: 'inventory', label: 'Inventory' },
   { id: 'vehicles', label: 'Vehicle Info' },
   { id: 'servicing', label: 'Servicing' },
+];
+
+const FOOTER_NAV_ITEMS: { id: ActiveTab; label: string }[] = [
   { id: 'records', label: 'Records' },
   { id: 'jobcards', label: 'Job Cards' },
   { id: 'catalog', label: 'Item Codes' },
+  { id: 'setup', label: 'Sheet Setup' },
 ];
 
 export default function App() {
@@ -690,7 +695,7 @@ export default function App() {
       ) : (
         <div className="min-h-screen bg-[#f6f8fa] text-slate-900 flex flex-col">
       {/* Top Bar — clean 3-zone contract */}
-      <header className="no-print sticky top-0 z-30 h-14 bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 lg:gap-8">
+      <header className="no-print sticky top-0 z-30 h-14 bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 lg:gap-4 overflow-x-clip">
         <a
           href="#top"
           onClick={(e) => {
@@ -702,25 +707,29 @@ export default function App() {
           PTS-A Panchagrah2
         </a>
 
-        <nav className="hidden md:flex items-center gap-4 lg:gap-5 text-sm font-medium overflow-x-auto">
-          {NAV_ITEMS.map((item) => {
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
-                  active
-                    ? 'border-[#1e40af] text-slate-900'
-                    : 'border-transparent text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </nav>
+        <div className="hidden md:flex flex-1 items-center justify-center gap-2 lg:gap-3 min-w-0">
+          <HeaderExcavatorDiorama variant="sand" />
+          <nav className="flex items-center gap-4 lg:gap-5 text-sm font-medium shrink-0">
+            {NAV_ITEMS.map((item) => {
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
+                    active
+                      ? 'border-[#1e40af] text-slate-900'
+                      : 'border-transparent text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+          <HeaderExcavatorDiorama variant="stone" />
+        </div>
 
         {/* Subtle icon-only refresh action (auto-sync runs silently in background) */}
         <button
@@ -1155,13 +1164,25 @@ export default function App() {
           <div>
             Workshop: <span className="text-slate-700 font-medium">{settings.workshopName}</span>
           </div>
-          <button
-            type="button"
-            onClick={() => setActiveTab('setup')}
-            className="text-xs text-slate-400 hover:text-slate-700 cursor-pointer self-start sm:self-auto"
-          >
-            Sheet Setup
-          </button>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            {FOOTER_NAV_ITEMS.map((item) => {
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'text-[#1e40af] font-semibold underline underline-offset-4'
+                      : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </footer>
 

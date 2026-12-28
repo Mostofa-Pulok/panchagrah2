@@ -514,3 +514,185 @@
   }
 }
 
+/* Header Bangladeshi Excavator & Truck Dioramas (12s continuous loading cycle) */
+.bd-exc-boom,
+.bd-exc-stick,
+.bd-exc-bucket,
+.bd-exc-boom-stone,
+.bd-exc-stick-stone,
+.bd-exc-bucket-stone,
+.bd-cargo-fill,
+.bd-cargo-fill-stone,
+.bd-wheel-spin,
+.bd-wheel-spin-stone {
+  transform-box: view-box;
+}
+
+@keyframes bd-truck-drive {
+  0% {
+    transform: translateX(-540px);
+    opacity: 0;
+  }
+  4% {
+    opacity: 1;
+  }
+  20% {
+    transform: translateX(0px);
+    opacity: 1;
+  }
+  69% {
+    transform: translateX(0px);
+    opacity: 1;
+  }
+  92% {
+    transform: translateX(-540px);
+    opacity: 1;
+  }
+  96%,
+  100% {
+    transform: translateX(-580px);
+    opacity: 0;
+  }
+}
+
+@keyframes bd-wheel-rotate {
+  0% { transform: rotate(0deg); }
+  20% { transform: rotate(-1320deg); }
+  69% { transform: rotate(-1320deg); }
+  96%, 100% { transform: rotate(-2740deg); }
+}
+
+@keyframes bd-cargo-grow {
+  0%, 34% {
+    transform: scaleY(0.05) scaleX(0.45);
+    opacity: 0;
+  }
+  42% {
+    transform: scaleY(0.55) scaleX(0.82);
+    opacity: 1;
+  }
+  60% {
+    transform: scaleY(0.55) scaleX(0.82);
+    opacity: 1;
+  }
+  67%, 90% {
+    transform: scaleY(1) scaleX(1);
+    opacity: 1;
+  }
+  95%, 100% {
+    transform: scaleY(0.05) scaleX(0.45);
+    opacity: 0;
+  }
+}
+
+@keyframes bd-boom-swing {
+  0%, 8% { transform: rotate(36deg); }
+  16%, 22% { transform: rotate(52deg); }
+  30%, 34% { transform: rotate(-48deg); }
+  36%, 42% { transform: rotate(-50deg); }
+  49%, 54% { transform: rotate(52deg); }
+  60%, 62% { transform: rotate(-48deg); }
+  64%, 68% { transform: rotate(-50deg); }
+  76%, 100% { transform: rotate(36deg); }
+}
+
+@keyframes bd-stick-swing {
+  0%, 8% { transform: rotate(48deg); }
+  16%, 22% { transform: rotate(68deg); }
+  30%, 34% { transform: rotate(-44deg); }
+  36%, 42% { transform: rotate(-48deg); }
+  49%, 54% { transform: rotate(68deg); }
+  60%, 62% { transform: rotate(-44deg); }
+  64%, 68% { transform: rotate(-48deg); }
+  76%, 100% { transform: rotate(48deg); }
+}
+
+@keyframes bd-bucket-tilt {
+  0%, 15% { transform: rotate(0deg); }
+  20%, 33% { transform: rotate(-58deg); }
+  36%, 42% { transform: rotate(74deg); }
+  48%, 53% { transform: rotate(-58deg); }
+  56%, 62% { transform: rotate(-58deg); }
+  64%, 68% { transform: rotate(74deg); }
+  75%, 100% { transform: rotate(0deg); }
+}
+
+@keyframes bd-bucket-fill-vis {
+  0%, 17% { opacity: 0; }
+  22%, 35% { opacity: 1; }
+  39%, 50% { opacity: 0; }
+  54%, 63% { opacity: 1; }
+  67%, 100% { opacity: 0; }
+}
+
+@keyframes bd-pour-drop {
+  0%, 34% {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  36% {
+    opacity: 1;
+    transform: translateY(0px);
+  }
+  42% {
+    opacity: 1;
+    transform: translateY(8px);
+  }
+  45%, 61% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  63% {
+    opacity: 1;
+    transform: translateY(0px);
+  }
+  68% {
+    opacity: 1;
+    transform: translateY(8px);
+  }
+  71%, 100% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+.bd-truck-cycle { animation: bd-truck-drive 12s cubic-bezier(0.35, 0, 0.25, 1) infinite; }
+.bd-wheel-spin { animation: bd-wheel-rotate 12s cubic-bezier(0.35, 0, 0.25, 1) infinite; }
+.bd-cargo-fill { animation: bd-cargo-grow 12s ease-out infinite; }
+.bd-exc-boom { animation: bd-boom-swing 12s cubic-bezier(0.42, 0, 0.2, 1) infinite; }
+.bd-exc-stick { animation: bd-stick-swing 12s cubic-bezier(0.42, 0, 0.2, 1) infinite; }
+.bd-exc-bucket { animation: bd-bucket-tilt 12s cubic-bezier(0.42, 0, 0.2, 1) infinite; }
+.bd-bucket-load { animation: bd-bucket-fill-vis 12s linear infinite; }
+.bd-pour-stream { animation: bd-pour-drop 12s linear infinite; }
+
+.bd-truck-cycle-stone { animation: bd-truck-drive 12s cubic-bezier(0.35, 0, 0.25, 1) -3.5s infinite; }
+.bd-wheel-spin-stone { animation: bd-wheel-rotate 12s cubic-bezier(0.35, 0, 0.25, 1) -3.5s infinite; }
+.bd-cargo-fill-stone { animation: bd-cargo-grow 12s ease-out -3.5s infinite; }
+.bd-exc-boom-stone { animation: bd-boom-swing 12s cubic-bezier(0.42, 0, 0.2, 1) -3.5s infinite; }
+.bd-exc-stick-stone { animation: bd-stick-swing 12s cubic-bezier(0.42, 0, 0.2, 1) -3.5s infinite; }
+.bd-exc-bucket-stone { animation: bd-bucket-tilt 12s cubic-bezier(0.42, 0, 0.2, 1) -3.5s infinite; }
+.bd-bucket-load-stone { animation: bd-bucket-fill-vis 12s linear -3.5s infinite; }
+.bd-pour-stream-stone { animation: bd-pour-drop 12s linear -3.5s infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .bd-truck-cycle,
+  .bd-wheel-spin,
+  .bd-cargo-fill,
+  .bd-exc-boom,
+  .bd-exc-stick,
+  .bd-exc-bucket,
+  .bd-bucket-load,
+  .bd-pour-stream,
+  .bd-truck-cycle-stone,
+  .bd-wheel-spin-stone,
+  .bd-cargo-fill-stone,
+  .bd-exc-boom-stone,
+  .bd-exc-stick-stone,
+  .bd-exc-bucket-stone,
+  .bd-bucket-load-stone,
+  .bd-pour-stream-stone {
+    animation: none !important;
+  }
+}
+
+
