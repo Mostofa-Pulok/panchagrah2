@@ -473,21 +473,30 @@ export function SalesGoodwillView({
             {GOODWILL_GROUPS.map((def) => {
               const count = report?.groups.find((g) => g.def.key === def.key)?.rows.length ?? 0;
               const active = selectedGroup === def.key;
+              const hasJobs = count > 0;
               return (
                 <button
                   key={def.key}
                   type="button"
                   onClick={() => setSelectedGroup(def.key)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`px-3 py-1.5 text-xs rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                    hasJobs ? 'font-bold' : 'font-normal'
+                  } ${
                     active
                       ? 'bg-[#1e40af] text-white'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      : hasJobs
+                      ? 'bg-slate-100 text-slate-900 hover:bg-slate-200'
+                      : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
                   }`}
                 >
                   {def.shortLabel}{' '}
                   <span
                     className={`ml-1 font-mono tabular-nums ${
-                      active ? 'text-blue-100' : 'text-slate-500'
+                      active
+                        ? 'text-blue-100'
+                        : hasJobs
+                        ? 'text-slate-900 font-bold'
+                        : 'text-slate-400 font-normal'
                     }`}
                   >
                     ({count})
