@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
-  Loader2,
   RefreshCw,
 } from 'lucide-react';
 import {
@@ -88,6 +87,7 @@ import { InventoryDashboard } from './components/InventoryDashboard';
 import { VehicleInfoDashboard } from './components/VehicleInfoDashboard';
 import { ServicingDashboard } from './components/ServicingDashboard';
 import { SalesGoodwillView } from './components/SalesGoodwillView';
+import { SpeedometerBootLoader } from './components/SpeedometerBootLoader';
 
 type ActiveTab =
   | 'dashboard'
@@ -131,6 +131,7 @@ export default function App() {
 
   // Direct Google Sheets (Apps Script) payload & loading state
   const [isInitializing, setIsInitializing] = useState(true);
+  const [showBootSplash, setShowBootSplash] = useState(true);
   const [isLoadingSheet, setIsLoadingSheet] = useState(false);
   const [sheetError, setSheetError] = useState<string | null>(null);
   const [syncNotice, setSyncNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -669,37 +670,25 @@ export default function App() {
     }
   };
 
-  if (isInitializing) {
-    return (
-      <div className="min-h-screen bg-[#f6f8fa] flex items-center justify-center">
-        <div className="inline-flex items-center gap-2 text-sm text-slate-600">
-          <Loader2 className="w-4 h-4 animate-spin text-[#1e40af]" aria-hidden="true" />
-          Loading workshop data...
-        </div>
-      </div>
-    );
-  }
-
   const hasAnyData = Boolean(
     parsedIssues || parsedItems || parsedCurrentStock || parsedOpenJobCards || parsedRevenue
   );
-
-  // Onboarding screen when no Apps Script URL is connected yet
-  if (!settings.appsScriptUrl && !hasAnyData) {
-    return (
-      <SignedOutScreen
-        initialUrl={settings.appsScriptUrl}
-        onConnect={handleConnectApiUrl}
-        isLoading={isLoadingSheet}
-        error={sheetError}
-      />
-    );
-  }
-
+  const isBootReady = !isInitializing && (!settings.appsScriptUrl || hasAnyData || !isLoadingSheet);
   const hasSheetData = Boolean(report && parsedItems && parsedIssues);
 
   return (
-    <div className="min-h-screen bg-[#f6f8fa] text-slate-900 flex flex-col">
+    <>
+      {isInitializing ? (
+        <div className="min-h-screen bg-[#05080f]" />
+      ) : !settings.appsScriptUrl && !hasAnyData ? (
+        <SignedOutScreen
+          initialUrl={settings.appsScriptUrl}
+          onConnect={handleConnectApiUrl}
+          isLoading={isLoadingSheet}
+          error={sheetError}
+        />
+      ) : (
+        <div className="min-h-screen bg-[#f6f8fa] text-slate-900 flex flex-col">
       {/* Top Bar — clean 3-zone contract */}
       <header className="no-print sticky top-0 z-30 h-14 bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 lg:gap-8">
         <a
@@ -1178,5 +1167,15 @@ export default function App() {
 
       <FloatingChatWidget />
     </div>
+      )}
+
+      {showBootSplash && (
+        <SpeedometerBootLoader
+          isReady={isBootReady}
+          onComplete={() => setShowBootSplash(false)}
+          brandText="PTS-A Panchagrah"
+        />
+      )}
+    </>
   );
 }
