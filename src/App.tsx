@@ -1,17 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
-  Check,
-  Copy,
-  Globe,
   Loader2,
   RefreshCw,
 } from 'lucide-react';
 import {
-  buildShareableAppUrl,
   clearCachedSheetPayload,
+  computePayloadSignature,
   detectDefaultTabs,
   fetchAllFromAppsScript,
+  fetchSheetVersion,
   getEnvAppsScriptUrl,
   getQueryAppsScriptUrl,
   loadCachedSheetPayload,
@@ -111,16 +109,15 @@ const NAV_ITEMS: { id: ActiveTab; label: string }[] = [
   { id: 'records', label: 'Records' },
   { id: 'jobcards', label: 'Job Cards' },
   { id: 'catalog', label: 'Item Codes' },
-  { id: 'setup', label: 'Sheet Setup' },
 ];
 
 export default function App() {
-  // Initial settings (prefer ?api= share link, then localStorage, then VITE_APPS_SCRIPT_URL)
+  // Initial settings (prefer ?api= share link, then Vercel VITE_APPS_SCRIPT_URL, then localStorage)
   const [settings, setSettings] = useState<AppSettings>(() => {
     const base = loadSettings();
     const queryUrl = getQueryAppsScriptUrl();
     const envUrl = getEnvAppsScriptUrl();
-    const resolvedUrl = queryUrl || base.appsScriptUrl || envUrl;
+    const resolvedUrl = queryUrl || envUrl || base.appsScriptUrl;
     return {
       ...base,
       appsScriptUrl: resolvedUrl,
@@ -137,9 +134,13 @@ export default function App() {
   const [isLoadingSheet, setIsLoadingSheet] = useState(false);
   const [sheetError, setSheetError] = useState<string | null>(null);
   const [syncNotice, setSyncNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-  const [copiedLink, setCopiedLink] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
   const [rawPayload, setRawPayload] = useState<DirectSheetPayload | null>(null);
+  const isSyncingRef = useRef(false);
+  const knownVersionRef = useRef<string | null>(null);
+  const lastSignatureRef = useRef<string | null>(null);
+  const supportsVersionRef = useRef<boolean | null>(null);
+  const lastSilentFetchAtRef = useRef<number>(0);
 
   // Parsed datasets
   const [metadata, setMetadata] = useState<SheetMetadata | null>(null);
@@ -189,54 +190,28 @@ export default function App() {
   }, [localServicingDrafts]);
 
   const parsePayloadIntoState = useCallback(
-    (payload: DirectSheetPayload, preferred?: Partial<AppSettings>) => {
+    (
+      payload: DirectSheetPayload,
+      preferred?: Partial<AppSettings>,
+      options?: { allowEmptyOverrides?: boolean }
+    ) => {
       const sheetNames = payload.metadata.sheetNames;
       const detected = detectDefaultTabs(sheetNames);
+      const allowEmpty = Boolean(options?.allowEmptyOverrides);
 
-      const issueTab =
-        preferred?.issueReportTab && sheetNames.includes(preferred.issueReportTab)
-          ? preferred.issueReportTab
-          : detected.issueReportTab;
+      const resolveTab = (preferredName: string | undefined, detectedName: string): string => {
+        if (allowEmpty && preferredName === '') return '';
+        if (preferredName && sheetNames.includes(preferredName)) return preferredName;
+        return detectedName;
+      };
 
-      const itemTab =
-        preferred?.itemListTab && sheetNames.includes(preferred.itemListTab)
-          ? preferred.itemListTab
-          : detected.itemListTab;
-
-      const openJobCardTab =
-        preferred?.openJobCardTab === ''
-          ? ''
-          : preferred?.openJobCardTab && sheetNames.includes(preferred.openJobCardTab)
-          ? preferred.openJobCardTab
-          : detected.openJobCardTab;
-
-      const aceMappingTab =
-        preferred?.aceMappingTab === ''
-          ? ''
-          : preferred?.aceMappingTab && sheetNames.includes(preferred.aceMappingTab)
-          ? preferred.aceMappingTab
-          : detected.aceMappingTab;
-
-      const currentStockTab =
-        preferred?.currentStockTab === ''
-          ? ''
-          : preferred?.currentStockTab && sheetNames.includes(preferred.currentStockTab)
-          ? preferred.currentStockTab
-          : detected.currentStockTab;
-
-      const fleetCustomerTab =
-        preferred?.fleetCustomerTab === ''
-          ? ''
-          : preferred?.fleetCustomerTab && sheetNames.includes(preferred.fleetCustomerTab)
-          ? preferred.fleetCustomerTab
-          : detected.fleetCustomerTab;
-
-      const revenueReportTab =
-        preferred?.revenueReportTab === ''
-          ? ''
-          : preferred?.revenueReportTab && sheetNames.includes(preferred.revenueReportTab)
-          ? preferred.revenueReportTab
-          : detected.revenueReportTab;
+      const issueTab = resolveTab(preferred?.issueReportTab, detected.issueReportTab);
+      const itemTab = resolveTab(preferred?.itemListTab, detected.itemListTab);
+      const openJobCardTab = resolveTab(preferred?.openJobCardTab, detected.openJobCardTab);
+      const aceMappingTab = resolveTab(preferred?.aceMappingTab, detected.aceMappingTab);
+      const currentStockTab = resolveTab(preferred?.currentStockTab, detected.currentStockTab);
+      const fleetCustomerTab = resolveTab(preferred?.fleetCustomerTab, detected.fleetCustomerTab);
+      const revenueReportTab = resolveTab(preferred?.revenueReportTab, detected.revenueReportTab);
 
       const issueRows = issueTab ? payload.tabs[issueTab] ?? [] : [];
       const itemRows = itemTab ? payload.tabs[itemTab] ?? [] : [];
@@ -301,18 +276,37 @@ export default function App() {
     async (
       apiUrl: string,
       preferredTabs?: Partial<AppSettings>,
-      options?: { showSuccessNotice?: boolean }
+      options?: { showSuccessNotice?: boolean; silent?: boolean }
     ): Promise<boolean> => {
       if (!apiUrl) return false;
-      setIsLoadingSheet(true);
-      setSheetError(null);
-      setSyncNotice(null);
+      if (isSyncingRef.current) return false;
+      isSyncingRef.current = true;
+
+      if (!options?.silent) {
+        setIsLoadingSheet(true);
+        setSheetError(null);
+        setSyncNotice(null);
+      }
 
       try {
         const payload = await fetchAllFromAppsScript(apiUrl);
-        setRawPayload(payload);
-        parsePayloadIntoState(payload, preferredTabs);
-        void saveCachedSheetPayload(payload);
+        lastSilentFetchAtRef.current = Date.now();
+        if (payload.version) {
+          knownVersionRef.current = payload.version;
+          supportsVersionRef.current = true;
+        }
+        const nextSig = computePayloadSignature(payload.tabs);
+        const isUnchanged = Boolean(options?.silent && lastSignatureRef.current === nextSig);
+
+        if (!isUnchanged) {
+          lastSignatureRef.current = nextSig;
+          setRawPayload(payload);
+          parsePayloadIntoState(payload, preferredTabs);
+          void saveCachedSheetPayload(payload);
+        } else {
+          setLastSyncedAt(new Date(payload.fetchedAt));
+        }
+
         if (options?.showSuccessNotice) {
           setSyncNotice({
             type: 'ok',
@@ -321,14 +315,19 @@ export default function App() {
         }
         return true;
       } catch (err) {
-        const message =
-          err instanceof Error
-            ? err.message
-            : 'Could not load data from the Google Apps Script Web App URL.';
-        setSheetError(message);
+        if (!options?.silent) {
+          const message =
+            err instanceof Error
+              ? err.message
+              : 'Could not load data from the Google Apps Script Web App URL.';
+          setSheetError(message);
+        }
         return false;
       } finally {
-        setIsLoadingSheet(false);
+        isSyncingRef.current = false;
+        if (!options?.silent) {
+          setIsLoadingSheet(false);
+        }
       }
     },
     [parsePayloadIntoState]
@@ -343,11 +342,13 @@ export default function App() {
       if (!active) return;
 
       if (cached && (!targetUrl || cached.apiUrl === targetUrl)) {
+        lastSignatureRef.current = computePayloadSignature(cached.tabs);
+        knownVersionRef.current = cached.version ?? null;
         setRawPayload(cached);
         parsePayloadIntoState(cached, settings);
         setIsInitializing(false);
         if (targetUrl) {
-          void loadFromAppsScript(targetUrl, settings);
+          void loadFromAppsScript(targetUrl, settings, { silent: true });
         }
         return;
       }
@@ -364,6 +365,81 @@ export default function App() {
     // Run once on initial mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Keep live settings ref for background auto-sync without resetting intervals
+  const settingsRef = useRef(settings);
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+
+  // Automatic silent background sync whenever the Google Sheet changes
+  useEffect(() => {
+    const apiUrl = settings.appsScriptUrl;
+    if (!apiUrl) return;
+
+    let cancelled = false;
+
+    const checkForUpdates = async (forceFullFallback = false) => {
+      if (cancelled || isSyncingRef.current) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+      // Fast path: check lightweight ?action=version first when supported
+      if (supportsVersionRef.current !== false) {
+        try {
+          const check = await fetchSheetVersion(apiUrl);
+          if (cancelled) return;
+          if (check.supported && check.version) {
+            supportsVersionRef.current = true;
+            if (check.version !== knownVersionRef.current) {
+              await loadFromAppsScript(apiUrl, settingsRef.current, { silent: true });
+              return;
+            }
+          } else {
+            supportsVersionRef.current = false;
+          }
+        } catch {
+          // Transient error — continue to safety fallback check on next tick
+          return;
+        }
+      }
+
+      // Safety fallback: even if version trigger didn't fire (e.g. formula/paste/older script),
+      // silently refresh every 25s (or immediately on focus/tab return) and only re-render on actual changes.
+      const elapsed = Date.now() - lastSilentFetchAtRef.current;
+      if (forceFullFallback || elapsed >= 25000) {
+        await loadFromAppsScript(apiUrl, settingsRef.current, { silent: true });
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      void checkForUpdates(false);
+    }, 10000);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void checkForUpdates(true);
+      }
+    };
+    const handleFocus = () => {
+      void checkForUpdates(true);
+    };
+    const handleOnline = () => {
+      void checkForUpdates(true);
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [settings.appsScriptUrl, loadFromAppsScript]);
 
   const handleConnectApiUrl = async (apiUrl: string) => {
     setSettings((prev) => ({ ...prev, appsScriptUrl: apiUrl }));
@@ -385,7 +461,7 @@ export default function App() {
     const nextSettings = { ...settings, ...updates };
     setSettings(nextSettings);
     if (rawPayload) {
-      parsePayloadIntoState(rawPayload, nextSettings);
+      parsePayloadIntoState(rawPayload, nextSettings, { allowEmptyOverrides: true });
       setSyncNotice({
         type: 'ok',
         text: 'Tab mappings applied.',
@@ -413,6 +489,10 @@ export default function App() {
     setLastSyncedAt(null);
     setSheetError(null);
     setSyncNotice(null);
+    knownVersionRef.current = null;
+    lastSignatureRef.current = null;
+    supportsVersionRef.current = null;
+    lastSilentFetchAtRef.current = 0;
     void clearCachedSheetPayload();
     setSettings((prev) => ({
       ...prev,
@@ -429,20 +509,6 @@ export default function App() {
       revenueReportTab: '',
     }));
     setActiveTab('setup');
-  };
-
-  const handleCopyShareLink = async () => {
-    const shareUrl = buildShareableAppUrl(settings.appsScriptUrl);
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 2500);
-    } catch {
-      setSyncNotice({
-        type: 'err',
-        text: `Copy this share link manually: ${shareUrl}`,
-      });
-    }
   };
 
   const handleUpdateNote = (rowKey: string, field: keyof DeclarationNotes, value: string) => {
@@ -608,7 +674,7 @@ export default function App() {
       <div className="min-h-screen bg-[#f6f8fa] flex items-center justify-center">
         <div className="inline-flex items-center gap-2 text-sm text-slate-600">
           <Loader2 className="w-4 h-4 animate-spin text-[#1e40af]" aria-hidden="true" />
-          Loading workshop data from Google Sheets...
+          Loading workshop data...
         </div>
       </div>
     );
@@ -667,18 +733,19 @@ export default function App() {
           })}
         </nav>
 
+        {/* Subtle icon-only refresh action (auto-sync runs silently in background) */}
         <button
           type="button"
           onClick={() => void handleRefresh()}
           disabled={isLoadingSheet}
-          title="Refresh live data from Google Sheet"
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#1e40af] rounded-lg hover:bg-[#1e3a8a] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          aria-label="Refresh data"
+          title="Refresh data"
+          className="inline-flex items-center justify-center w-9 h-9 text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50 transition-colors shrink-0 cursor-pointer"
         >
           <RefreshCw
-            className={`w-3.5 h-3.5 ${isLoadingSheet ? 'animate-spin' : ''}`}
+            className={`w-4 h-4 ${isLoadingSheet ? 'animate-spin' : ''}`}
             aria-hidden="true"
           />
-          {isLoadingSheet ? 'Refreshing...' : 'Refresh Data'}
         </button>
       </header>
 
@@ -713,63 +780,6 @@ export default function App() {
         id="top"
         className="flex-1 w-full max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-5"
       >
-        {/* Google Sheets Direct Source Bar */}
-        {hasAnyData && activeTab !== 'setup' && (
-          <section className="no-print bg-white border border-slate-200 rounded-xl px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div className="text-xs text-slate-600 space-y-0.5">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
-                  <Globe className="w-3.5 h-3.5 text-[#1e40af]" aria-hidden="true" />
-                  Google Sheets Direct
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>Read-only live data via Apps Script</span>
-              </div>
-              <div className="text-slate-500 font-mono tabular-nums">
-                {lastSyncedAt
-                  ? `Last synced: ${lastSyncedAt.toLocaleDateString()} ${lastSyncedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-                  : 'Waiting for first sync'}
-                {metadata?.title ? ` · ${metadata.title}` : ''}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {settings.appsScriptUrl && (
-                <button
-                  type="button"
-                  onClick={() => void handleCopyShareLink()}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {copiedLink ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
-                      Link Copied
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                      Copy Share Link
-                    </>
-                  )}
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => void handleRefresh()}
-                disabled={isLoadingSheet}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-[#1e40af] rounded-lg hover:bg-[#1e3a8a] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 ${isLoadingSheet ? 'animate-spin' : ''}`}
-                  aria-hidden="true"
-                />
-                {isLoadingSheet ? 'Refreshing...' : 'Refresh'}
-              </button>
-            </div>
-          </section>
-        )}
-
         {/* Sync Feedback */}
         {syncNotice && (
           <div
@@ -870,48 +880,11 @@ export default function App() {
                   )}
                 </div>
               </div>
-
-              <div className="mt-3 pt-2.5 border-t border-slate-100 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
-                {settings.spreadsheetTitle && (
-                  <>
-                    <span>
-                      Source:{' '}
-                      <strong className="font-medium text-slate-700">
-                        {settings.spreadsheetTitle}
-                      </strong>
-                    </span>
-                    <span aria-hidden="true">·</span>
-                  </>
-                )}
-                <span>
-                  Tabs:{' '}
-                  {[
-                    settings.issueReportTab || 'Issue Report',
-                    settings.itemListTab || 'Item List',
-                    settings.openJobCardTab || null,
-                    settings.aceMappingTab || null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </span>
-                {lastSyncedAt && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums">
-                      Synced{' '}
-                      {lastSyncedAt.toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </span>
-                  </>
-                )}
-              </div>
             </section>
           )}
 
-        {/* Inline Error Banner */}
-        {sheetError && activeTab !== 'setup' && (
+        {/* Inline Error Banner (shown only when no data is loaded yet or inside Setup) */}
+        {sheetError && activeTab !== 'setup' && !hasAnyData && (
           <div
             role="alert"
             className="no-print rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
@@ -1192,13 +1165,11 @@ export default function App() {
         <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-slate-500">
           <div>
             Workshop: <span className="text-slate-700 font-medium">{settings.workshopName}</span>
-            <span className="mx-1.5" aria-hidden="true">·</span>
-            <span>Direct Read-Only Google Sheets Mode</span>
           </div>
           <button
             type="button"
             onClick={() => setActiveTab('setup')}
-            className="text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer self-start sm:self-auto"
+            className="text-xs text-slate-400 hover:text-slate-700 cursor-pointer self-start sm:self-auto"
           >
             Sheet Setup
           </button>

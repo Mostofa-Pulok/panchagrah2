@@ -45,9 +45,9 @@ export function SignedOutScreen({
 
   return (
     <div className="min-h-screen bg-[#f6f8fa] text-slate-900 flex flex-col">
-      <header className="border-b border-slate-200 bg-white px-4 sm:px-8 h-14 flex items-center justify-between">
+      <header className="border-b border-slate-200 bg-white px-4 sm:px-8 h-14 flex items-center justify-between gap-3">
         <span className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-          Nitol Motors Service
+          PTS-A Panchagrah2
         </span>
         <span className="text-xs text-slate-500 whitespace-nowrap shrink-0">
           Google Sheets Direct

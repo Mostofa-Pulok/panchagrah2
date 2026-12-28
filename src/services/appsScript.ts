@@ -3,6 +3,7 @@ import type { SheetMetadata } from '../types';
 export interface AppsScriptResponse {
   ok?: boolean;
   error?: string;
+  version?: string;
   spreadsheetId?: string;
   title?: string;
   sheetNames?: string[];
@@ -16,6 +17,7 @@ export interface DirectSheetPayload {
   tabs: Record<string, string[][]>;
   fetchedAt: string; // ISO string
   apiUrl: string;
+  version?: string;
 }
 
 export class AppsScriptError extends Error {
@@ -29,7 +31,7 @@ export class AppsScriptError extends Error {
 
 export const APPS_SCRIPT_CODE_TEMPLATE = `/**
  * Nitol Motors Scrap Disposal & Workshop Dashboard
- * Read-Only Google Apps Script Web App API
+ * Read-Only Google Apps Script Web App API (with Live Version Check)
  *
  * Deploy Instructions:
  * 1. Open your Google Sheet → Extensions → Apps Script
@@ -38,22 +40,59 @@ export const APPS_SCRIPT_CODE_TEMPLATE = `/**
  * 4. Execute as: Me
  * 5. Who has access: Anyone
  * 6. Click Deploy, authorize access, and copy the Web App URL (.../exec)
+ * 7. (Recommended for Vercel) Add VITE_APPS_SCRIPT_URL = <your .../exec URL> in
+ *    Vercel Project Settings → Environment Variables, then Redeploy.
+ * 8. (Optional for fastest change detection) In Apps Script → Triggers, add:
+ *    - Function: markSheetUpdated, Event source: From spreadsheet, Type: On change
  */
+
+function getSheetVersion() {
+  var props = PropertiesService.getScriptProperties();
+  var ver = props.getProperty('sheet_version');
+  if (!ver) {
+    ver = String(new Date().getTime());
+    props.setProperty('sheet_version', ver);
+  }
+  return ver;
+}
+
+function markSheetUpdated() {
+  PropertiesService.getScriptProperties().setProperty(
+    'sheet_version',
+    String(new Date().getTime())
+  );
+}
+
+function onEdit(e) {
+  markSheetUpdated();
+}
+
+function onChange(e) {
+  markSheetUpdated();
+}
 
 function doGet(e) {
   try {
+    var params = (e && e.parameter) ? e.parameter : {};
+    var action = (params.action || 'all').toLowerCase();
+
+    if (action === 'version') {
+      return jsonOutput({
+        ok: true,
+        version: getSheetVersion(),
+      });
+    }
+
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var sheets = ss.getSheets();
     var sheetNames = sheets.map(function (s) {
       return s.getName();
     });
 
-    var params = (e && e.parameter) ? e.parameter : {};
-    var action = (params.action || 'all').toLowerCase();
-
     if (action === 'meta') {
       return jsonOutput({
         ok: true,
+        version: getSheetVersion(),
         spreadsheetId: ss.getId(),
         title: ss.getName(),
         sheetNames: sheetNames,
@@ -72,6 +111,7 @@ function doGet(e) {
       var tabValues = targetSheet.getDataRange().getDisplayValues();
       return jsonOutput({
         ok: true,
+        version: getSheetVersion(),
         spreadsheetId: ss.getId(),
         title: ss.getName(),
         sheetNames: sheetNames,
@@ -106,6 +146,7 @@ function doGet(e) {
 
     return jsonOutput({
       ok: true,
+      version: getSheetVersion(),
       spreadsheetId: ss.getId(),
       title: ss.getName(),
       sheetNames: sheetNames,
@@ -195,6 +236,7 @@ export async function fetchAllFromAppsScript(
 
   const requestUrl = new URL(validUrl);
   requestUrl.searchParams.set('action', 'all');
+  requestUrl.searchParams.set('_t', String(Date.now()));
   if (options?.tabs && options.tabs.length > 0) {
     requestUrl.searchParams.set('tabs', options.tabs.join(','));
   }
@@ -204,6 +246,7 @@ export async function fetchAllFromAppsScript(
     res = await fetch(requestUrl.toString(), {
       method: 'GET',
       redirect: 'follow',
+      cache: 'no-store',
       headers: {
         Accept: 'application/json',
       },
@@ -264,9 +307,78 @@ export async function fetchAllFromAppsScript(
     tabs: normalizedTabs,
     fetchedAt: new Date().toISOString(),
     apiUrl: validUrl,
+    version: typeof json.version === 'string' && json.version.trim() ? json.version.trim() : undefined,
   };
 
   return payload;
+}
+
+export async function fetchSheetVersion(
+  rawUrl: string
+): Promise<{ supported: boolean; version: string | null }> {
+  const validUrl = validateAppsScriptUrl(rawUrl);
+  if (!validUrl) return { supported: false, version: null };
+
+  const requestUrl = new URL(validUrl);
+  requestUrl.searchParams.set('action', 'version');
+  requestUrl.searchParams.set('_t', String(Date.now()));
+
+  const res = await fetch(requestUrl.toString(), {
+    method: 'GET',
+    redirect: 'follow',
+    cache: 'no-store',
+    headers: { Accept: 'application/json' },
+  });
+
+  if (!res.ok) {
+    throw new AppsScriptError(`Version check failed (HTTP ${res.status}).`, res.status);
+  }
+
+  const text = await res.text();
+  if (text.trimStart().startsWith('<')) {
+    return { supported: false, version: null };
+  }
+
+  const json = JSON.parse(text) as AppsScriptResponse;
+  if (typeof json.version === 'string' && json.version.trim() && !json.tabs) {
+    return { supported: true, version: json.version.trim() };
+  }
+
+  // Older Code.gs deployment ignores ?action=version and returns full tabs
+  return { supported: false, version: null };
+}
+
+export function computePayloadSignature(tabs: Record<string, string[][]>): string {
+  // Fast FNV-1a 32-bit hash over tab names and all cell values so unchanged polls skip re-renders
+  let h = 0x811c9dc5;
+  const tabNames = Object.keys(tabs).sort();
+  for (let t = 0; t < tabNames.length; t++) {
+    const name = tabNames[t];
+    for (let i = 0; i < name.length; i++) {
+      h ^= name.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    const rows = tabs[name] ?? [];
+    h ^= rows.length;
+    h = Math.imul(h, 0x01000193);
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r];
+      h ^= row.length;
+      h = Math.imul(h, 0x01000193);
+      for (let c = 0; c < row.length; c++) {
+        const cell = row[c] ?? '';
+        for (let k = 0; k < cell.length; k++) {
+          h ^= cell.charCodeAt(k);
+          h = Math.imul(h, 0x01000193);
+        }
+        h ^= 124; // '|'
+        h = Math.imul(h, 0x01000193);
+      }
+      h ^= 10; // '\n'
+      h = Math.imul(h, 0x01000193);
+    }
+  }
+  return (h >>> 0).toString(16);
 }
 
 export function detectDefaultTabs(sheetNames: string[]): {
