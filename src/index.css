@@ -1,0 +1,319 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #f6f8fa;
+    color: #0f172a;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: #f6f8fa;
+    color: #0f172a;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Official-style Google Sign-In button */
+.gsi-material-button {
+  -webkit-user-select: none;
+  user-select: none;
+  appearance: none;
+  background-color: #ffffff;
+  background-image: none;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  box-sizing: border-box;
+  color: #0f172a;
+  cursor: pointer;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 600;
+  height: 44px;
+  letter-spacing: 0.01em;
+  outline: none;
+  overflow: hidden;
+  padding: 0 18px;
+  position: relative;
+  text-align: center;
+  transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  vertical-align: middle;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gsi-material-button:hover:not(:disabled) {
+  background-color: #f8fafc;
+  border-color: #94a3b8;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.gsi-material-button:focus-visible {
+  outline: 2px solid #1e40af;
+  outline-offset: 2px;
+}
+
+.gsi-material-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.gsi-material-button-content-wrapper {
+  align-items: center;
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  gap: 10px;
+}
+
+.gsi-material-button-icon {
+  height: 20px;
+  width: 20px;
+  flex-shrink: 0;
+}
+
+/* Official Excel-faithful declaration print styling */
+.declaration-sheet-table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.declaration-sheet-table th,
+.declaration-sheet-table td {
+  border: 1px solid #1e293b;
+}
+
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-size: 11px;
+  }
+
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+    width: 100% !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-container {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    overflow: visible !important;
+  }
+
+  .declaration-sheet-table th,
+  .declaration-sheet-table td {
+    border: 1px solid #000000 !important;
+    color: #000000 !important;
+    background: #ffffff !important;
+    padding: 6px 8px !important;
+  }
+
+  .print-input {
+    border: none !important;
+    background: transparent !important;
+    padding: 0 !important;
+    color: #000000 !important;
+    resize: none !important;
+  }
+
+  .servicing-print-sheet {
+    page: servicing-portrait;
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
+
+@page servicing-portrait {
+  size: A4 portrait;
+  margin: 10mm 12mm;
+}
+
+.servicing-estimate-table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.servicing-estimate-table th,
+.servicing-estimate-table td {
+  border: 1px solid #1e293b;
+}
+
+.servicing-estimate-section-bar {
+  background-color: #d1d5db;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+@media print {
+  .servicing-estimate-table th,
+  .servicing-estimate-table td {
+    border: 1px solid #000000 !important;
+    color: #000000 !important;
+  }
+
+  .servicing-estimate-section-bar {
+    background-color: #d1d5db !important;
+    color: #000000 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+}
+
+/* Dedicated A4 Portrait Fit-to-Width print styling for Sales GoodWill */
+@page goodwill-portrait {
+  size: A4 portrait;
+  margin: 8mm 6mm;
+}
+
+.goodwill-print-table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.goodwill-print-table th,
+.goodwill-print-table td {
+  border: 1px solid #1e293b;
+}
+
+@media print {
+  .goodwill-print-sheet {
+    page: goodwill-portrait;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    overflow: visible !important;
+  }
+
+  .goodwill-skip-print {
+    display: none !important;
+  }
+
+  .goodwill-print-header {
+    padding: 0 0 8px 0 !important;
+  }
+
+  .goodwill-print-header h3 {
+    font-size: 12pt !important;
+    line-height: 1.25 !important;
+  }
+
+  .goodwill-print-header p {
+    font-size: 9pt !important;
+    line-height: 1.25 !important;
+    margin-top: 2px !important;
+  }
+
+  .goodwill-table-scroll {
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+
+  .goodwill-print-table {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    table-layout: fixed !important;
+    font-size: 6.8pt !important;
+    line-height: 1.2 !important;
+  }
+
+  .goodwill-print-table col.gw-col-sl { width: 3.2%; }
+  .goodwill-print-table col.gw-col-branch { width: 7.3%; }
+  .goodwill-print-table col.gw-col-job { width: 5.2%; }
+  .goodwill-print-table col.gw-col-customer { width: 17.5%; }
+  .goodwill-print-table col.gw-col-model { width: 13.5%; }
+  .goodwill-print-table col.gw-col-reg { width: 13.5%; }
+  .goodwill-print-table col.gw-col-parts { width: 6.4%; }
+  .goodwill-print-table col.gw-col-labor { width: 5.8%; }
+  .goodwill-print-table col.gw-col-total { width: 6.5%; }
+  .goodwill-print-table col.gw-col-paid { width: 6.8%; }
+  .goodwill-print-table col.gw-col-claim { width: 6.3%; }
+  .goodwill-print-table col.gw-col-date { width: 8.0%; }
+
+  .goodwill-print-table th,
+  .goodwill-print-table td {
+    border: 1px solid #000000 !important;
+    color: #000000 !important;
+    background: #ffffff !important;
+    min-width: 0 !important;
+    width: auto !important;
+    padding: 3px 2px !important;
+    white-space: normal !important;
+    overflow-wrap: break-word !important;
+    word-break: normal !important;
+    font-size: 6.7pt !important;
+  }
+
+  .goodwill-print-table th {
+    font-size: 6.4pt !important;
+    line-height: 1.15 !important;
+  }
+
+  .goodwill-print-table td.gw-date-cell {
+    white-space: nowrap !important;
+    overflow-wrap: normal !important;
+    word-break: normal !important;
+    font-size: 6.5pt !important;
+  }
+
+  .goodwill-print-table td.gw-reg-cell {
+    font-size: 6.4pt !important;
+  }
+
+  .goodwill-print-table td.gw-num-cell {
+    white-space: nowrap !important;
+    overflow-wrap: normal !important;
+    word-break: normal !important;
+  }
+}

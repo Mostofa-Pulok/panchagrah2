@@ -1,0 +1,1025 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true && (
+          request.auth.token.email == 'mostofarenew@gmail.com' ||
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    function isActiveAppUser() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true && (
+          !exists(/databases/$(database)/documents/app_users/$(request.auth.uid)) ||
+          get(/databases/$(database)/documents/app_users/$(request.auth.uid)).data.status == 'active'
+        );
+    }
+
+    function isValidIsoDateOrEmpty(val) {
+      return val is string && val.size() <= 20 && (val == '' || val.matches('^\\d{4}-\\d{2}-\\d{2}$'));
+    }
+
+    // --- Validation Blueprints ---
+    function isValidPublicReport(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'workshopName',
+          'spreadsheetTitle',
+          'issueReportTab',
+          'itemListTab',
+          'defaultStartDate',
+          'defaultEndDate',
+          'multiplyOilByPackSize',
+          'totalIssuesCount',
+          'rawIssuesRowCount',
+          'totalItemsCount',
+          'issueChunkCount',
+          'itemChunkCount',
+          'minIsoDate',
+          'maxIsoDate',
+          'syncVersion',
+          'issueHeaders',
+          'itemHeaders',
+          'declarationNotes',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'workshopName',
+          'spreadsheetTitle',
+          'issueReportTab',
+          'itemListTab',
+          'defaultStartDate',
+          'defaultEndDate',
+          'multiplyOilByPackSize',
+          'totalIssuesCount',
+          'rawIssuesRowCount',
+          'totalItemsCount',
+          'issueChunkCount',
+          'itemChunkCount',
+          'minIsoDate',
+          'maxIsoDate',
+          'syncVersion',
+          'issueHeaders',
+          'itemHeaders',
+          'declarationNotes',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.workshopName is string && data.workshopName.size() >= 1 && data.workshopName.size() <= 120 &&
+        data.spreadsheetTitle is string && data.spreadsheetTitle.size() <= 200 &&
+        data.issueReportTab is string && data.issueReportTab.size() <= 100 &&
+        data.itemListTab is string && data.itemListTab.size() <= 100 &&
+        isValidIsoDateOrEmpty(data.defaultStartDate) &&
+        isValidIsoDateOrEmpty(data.defaultEndDate) &&
+        data.multiplyOilByPackSize is bool &&
+        data.totalIssuesCount is int && data.totalIssuesCount >= 0 && data.totalIssuesCount <= 50000 &&
+        data.rawIssuesRowCount is int && data.rawIssuesRowCount >= 0 && data.rawIssuesRowCount <= 200000 &&
+        data.totalItemsCount is int && data.totalItemsCount >= 0 && data.totalItemsCount <= 20000 &&
+        data.issueChunkCount is int && data.issueChunkCount >= 0 && data.issueChunkCount <= 100 &&
+        data.itemChunkCount is int && data.itemChunkCount >= 0 && data.itemChunkCount <= 50 &&
+        isValidIsoDateOrEmpty(data.minIsoDate) &&
+        isValidIsoDateOrEmpty(data.maxIsoDate) &&
+        data.syncVersion is int && data.syncVersion >= 1 &&
+        data.issueHeaders is list && data.issueHeaders.size() <= 40 &&
+          (data.issueHeaders.size() == 0 || (data.issueHeaders[0] is string && data.issueHeaders[0].size() <= 100)) &&
+        data.itemHeaders is list && data.itemHeaders.size() <= 40 &&
+          (data.itemHeaders.size() == 0 || (data.itemHeaders[0] is string && data.itemHeaders[0].size() <= 100)) &&
+        data.declarationNotes is map && data.declarationNotes.size() <= 10 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidIssueChunk(data) {
+      return data.keys().hasAll(['ownerId', 'chunkIndex', 'syncVersion', 'rows', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'chunkIndex', 'syncVersion', 'rows', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 100 &&
+        data.syncVersion is int && data.syncVersion >= 1 &&
+        data.rows is list && data.rows.size() <= 350 &&
+          (data.rows.size() == 0 || data.rows[0] is map) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidItemChunk(data) {
+      return data.keys().hasAll(['ownerId', 'chunkIndex', 'syncVersion', 'rows', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'chunkIndex', 'syncVersion', 'rows', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 50 &&
+        data.syncVersion is int && data.syncVersion >= 1 &&
+        data.rows is list && data.rows.size() <= 400 &&
+          (data.rows.size() == 0 || data.rows[0] is map) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPublicInventory(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'spreadsheetId',
+          'spreadsheetInput',
+          'spreadsheetTitle',
+          'issueReportTab',
+          'itemListTab',
+          'openJobCardTab',
+          'aceMappingTab',
+          'currentStockTab',
+          'stockUpdatedAt',
+          'warehouseUpdatedAt',
+          'stockCount',
+          'issueRowCount',
+          'rawIssuesRowCount',
+          'stockChunkCount',
+          'issueChunkCount',
+          'minIsoDate',
+          'maxIsoDate',
+          'syncVersion',
+          'stockHeaders',
+          'issueHeaders',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'spreadsheetId',
+          'spreadsheetInput',
+          'spreadsheetTitle',
+          'issueReportTab',
+          'itemListTab',
+          'openJobCardTab',
+          'aceMappingTab',
+          'currentStockTab',
+          'stockUpdatedAt',
+          'warehouseUpdatedAt',
+          'stockCount',
+          'issueRowCount',
+          'rawIssuesRowCount',
+          'stockChunkCount',
+          'issueChunkCount',
+          'minIsoDate',
+          'maxIsoDate',
+          'syncVersion',
+          'stockHeaders',
+          'issueHeaders',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.spreadsheetId is string && data.spreadsheetId.size() <= 120 && data.spreadsheetId.matches('^[a-zA-Z0-9_\\-]*$') &&
+        data.spreadsheetInput is string && data.spreadsheetInput.size() <= 300 &&
+        data.spreadsheetTitle is string && data.spreadsheetTitle.size() <= 200 &&
+        data.issueReportTab is string && data.issueReportTab.size() <= 100 &&
+        data.itemListTab is string && data.itemListTab.size() <= 100 &&
+        data.openJobCardTab is string && data.openJobCardTab.size() <= 100 &&
+        data.aceMappingTab is string && data.aceMappingTab.size() <= 100 &&
+        data.currentStockTab is string && data.currentStockTab.size() <= 100 &&
+        data.stockUpdatedAt is string && data.stockUpdatedAt.size() <= 100 &&
+        data.warehouseUpdatedAt is string && data.warehouseUpdatedAt.size() <= 100 &&
+        data.stockCount is int && data.stockCount >= 0 && data.stockCount <= 30000 &&
+        data.issueRowCount is int && data.issueRowCount >= 0 && data.issueRowCount <= 100000 &&
+        data.rawIssuesRowCount is int && data.rawIssuesRowCount >= 0 && data.rawIssuesRowCount <= 200000 &&
+        data.stockChunkCount is int && data.stockChunkCount >= 0 && data.stockChunkCount <= 100 &&
+        data.issueChunkCount is int && data.issueChunkCount >= 0 && data.issueChunkCount <= 300 &&
+        isValidIsoDateOrEmpty(data.minIsoDate) &&
+        isValidIsoDateOrEmpty(data.maxIsoDate) &&
+        data.syncVersion is int && data.syncVersion >= 1 &&
+        data.stockHeaders is list && data.stockHeaders.size() <= 40 &&
+          (data.stockHeaders.size() == 0 || (data.stockHeaders[0] is string && data.stockHeaders[0].size() <= 100)) &&
+        data.issueHeaders is list && data.issueHeaders.size() <= 40 &&
+          (data.issueHeaders.size() == 0 || (data.issueHeaders[0] is string && data.issueHeaders[0].size() <= 100)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInventoryStockChunk(data) {
+      return data.keys().hasAll(['ownerId', 'chunkIndex', 'syncVersion', 'rows', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'chunkIndex', 'syncVersion', 'rows', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 100 &&
+        data.syncVersion is int && data.syncVersion >= 1 &&
+        data.rows is list && data.rows.size() <= 350 &&
+          (data.rows.size() == 0 || data.rows[0] is map) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInventoryIssueChunk(data) {
+      return data.keys().hasAll(['ownerId', 'chunkIndex', 'syncVersion', 'rows', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'chunkIndex', 'syncVersion', 'rows', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 300 &&
+        data.syncVersion is int && data.syncVersion >= 1 &&
+        data.rows is list && data.rows.size() <= 350 &&
+          (data.rows.size() == 0 || data.rows[0] is map) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAppUser(data) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'photoURL',
+          'role',
+          'status',
+          'createdAt',
+          'lastLoginAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'photoURL',
+          'role',
+          'status',
+          'createdAt',
+          'lastLoginAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 1 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() <= 120 &&
+        data.photoURL is string && data.photoURL.size() <= 400 &&
+        data.role in ['admin', 'user'] &&
+        data.status in ['active', 'blocked'] &&
+        data.createdAt is timestamp &&
+        data.lastLoginAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVehicleSnapshot(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'spreadsheetTitle',
+          'openJobCardTab',
+          'jobCardCount',
+          'chunkCount',
+          'headers',
+          'syncVersion',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'spreadsheetTitle',
+          'openJobCardTab',
+          'jobCardCount',
+          'chunkCount',
+          'headers',
+          'syncVersion',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.spreadsheetTitle is string && data.spreadsheetTitle.size() <= 200 &&
+        data.openJobCardTab is string && data.openJobCardTab.size() <= 100 &&
+        data.jobCardCount is int && data.jobCardCount >= 0 && data.jobCardCount <= 60000 &&
+        data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 200 &&
+        data.headers is list && data.headers.size() <= 40 &&
+          (data.headers.size() == 0 || (data.headers[0] is string && data.headers[0].size() <= 100)) &&
+        data.syncVersion is int && data.syncVersion >= 1 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVehicleJobCardChunk(data) {
+      return data.keys().hasAll(['ownerId', 'chunkIndex', 'syncVersion', 'rows', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'chunkIndex', 'syncVersion', 'rows', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 200 &&
+        data.syncVersion is int && data.syncVersion >= 1 &&
+        data.rows is list && data.rows.size() <= 300 &&
+          (data.rows.size() == 0 || data.rows[0] is map) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isNonNegNumber(val, maxVal) {
+      return (val is int || val is float) && val >= 0 && val <= maxVal;
+    }
+
+    function isValidServicingSnapshot(data) {
+      return data.keys().hasAll(['ownerId', 'kitCount', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'kitCount', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.kitCount is int && data.kitCount >= 0 && data.kitCount <= 500 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidServicingModelKit(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'isPublic',
+          'modelName',
+          'modelKey',
+          'labourAmt',
+          'notes',
+          'slots',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'isPublic',
+          'modelName',
+          'modelKey',
+          'labourAmt',
+          'notes',
+          'slots',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.isPublic is bool && data.isPublic == true &&
+        data.modelName is string && data.modelName.size() >= 1 && data.modelName.size() <= 120 &&
+        isValidId(data.modelKey) &&
+        isNonNegNumber(data.labourAmt, 1000000) &&
+        data.notes is string && data.notes.size() <= 400 &&
+        data.slots is list && data.slots.size() <= 24 &&
+          (data.slots.size() == 0 || data.slots[0] is map) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFleetSnapshot(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'spreadsheetTitle',
+          'fleetCustomerTab',
+          'rowCount',
+          'chunkCount',
+          'headers',
+          'extraHeaders',
+          'syncVersion',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'spreadsheetTitle',
+          'fleetCustomerTab',
+          'rowCount',
+          'chunkCount',
+          'headers',
+          'extraHeaders',
+          'syncVersion',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.spreadsheetTitle is string && data.spreadsheetTitle.size() <= 200 &&
+        data.fleetCustomerTab is string && data.fleetCustomerTab.size() <= 100 &&
+        data.rowCount is int && data.rowCount >= 0 && data.rowCount <= 25000 &&
+        data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 100 &&
+        data.headers is list && data.headers.size() <= 40 &&
+          (data.headers.size() == 0 || (data.headers[0] is string && data.headers[0].size() <= 100)) &&
+        data.extraHeaders is list && data.extraHeaders.size() <= 20 &&
+          (data.extraHeaders.size() == 0 || (data.extraHeaders[0] is string && data.extraHeaders[0].size() <= 100)) &&
+        data.syncVersion is int && data.syncVersion >= 1 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFleetRowChunk(data) {
+      return data.keys().hasAll(['ownerId', 'chunkIndex', 'syncVersion', 'rows', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'chunkIndex', 'syncVersion', 'rows', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 100 &&
+        data.syncVersion is int && data.syncVersion >= 1 &&
+        data.rows is list && data.rows.size() <= 250 &&
+          (data.rows.size() == 0 || data.rows[0] is map) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGoodwillSnapshot(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'spreadsheetTitle',
+          'revenueReportTab',
+          'aceMappingTab',
+          'rowCount',
+          'modelGroupCount',
+          'chunkCount',
+          'minIsoDate',
+          'maxIsoDate',
+          'headers',
+          'syncVersion',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'spreadsheetTitle',
+          'revenueReportTab',
+          'aceMappingTab',
+          'rowCount',
+          'modelGroupCount',
+          'chunkCount',
+          'minIsoDate',
+          'maxIsoDate',
+          'headers',
+          'syncVersion',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.spreadsheetTitle is string && data.spreadsheetTitle.size() <= 200 &&
+        data.revenueReportTab is string && data.revenueReportTab.size() <= 100 &&
+        data.aceMappingTab is string && data.aceMappingTab.size() <= 100 &&
+        data.rowCount is int && data.rowCount >= 0 && data.rowCount <= 50000 &&
+        data.modelGroupCount is int && data.modelGroupCount >= 0 && data.modelGroupCount <= 5000 &&
+        data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 150 &&
+        isValidIsoDateOrEmpty(data.minIsoDate) &&
+        isValidIsoDateOrEmpty(data.maxIsoDate) &&
+        data.headers is list && data.headers.size() <= 40 &&
+          (data.headers.size() == 0 || (data.headers[0] is string && data.headers[0].size() <= 100)) &&
+        data.syncVersion is int && data.syncVersion >= 1 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGoodwillRowChunk(data) {
+      return data.keys().hasAll(['ownerId', 'chunkIndex', 'syncVersion', 'rows', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'chunkIndex', 'syncVersion', 'rows', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 150 &&
+        data.syncVersion is int && data.syncVersion >= 1 &&
+        data.rows is list && data.rows.size() <= 300 &&
+          (data.rows.size() == 0 || data.rows[0] is map) &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Admin Allowlist (No Client Writes) ---
+    match /admins/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
+    }
+
+    // --- PII-Isolated App Users Directory (Block / Remove by Verified Admin) ---
+    match /app_users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isVerifiedAdmin());
+      allow list: if isVerifiedAdmin();
+
+      allow create: if isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        isValidId(uid) &&
+        request.auth.uid == uid &&
+        isValidAppUser(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().status == 'active' &&
+        (incoming().role == 'user' || (isVerifiedAdmin() && incoming().role == 'admin')) &&
+        incoming().createdAt == request.time &&
+        incoming().lastLoginAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        isValidId(uid) &&
+        isValidAppUser(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Tier 1: Verified admin can block/unblock, update role, or sync profile (cannot block self)
+          (isVerifiedAdmin() &&
+            (uid != request.auth.uid || incoming().status == 'active') &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'photoURL',
+              'role',
+              'status',
+              'lastLoginAt',
+              'updatedAt'
+            ])) ||
+          // Tier 2: Active owner can only update their own display profile and lastLoginAt
+          (request.auth.uid == uid &&
+            existing().status == 'active' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'photoURL',
+              'lastLoginAt',
+              'updatedAt'
+            ]))
+        );
+
+      allow delete: if isVerifiedAdmin() && isValidId(uid) && uid != request.auth.uid;
+    }
+
+    // --- Publicly Readable Workshop Report Snapshot (Admin-Only Write) ---
+    match /public_reports/{reportId} {
+      allow get: if isValidId(reportId) && reportId == 'latest';
+      allow list: if false;
+
+      allow create: if isVerifiedAdmin() &&
+        isValidId(reportId) && reportId == 'latest' &&
+        isValidPublicReport(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedAdmin() &&
+        isValidId(reportId) && reportId == 'latest' &&
+        isValidPublicReport(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'workshopName',
+          'spreadsheetTitle',
+          'issueReportTab',
+          'itemListTab',
+          'defaultStartDate',
+          'defaultEndDate',
+          'multiplyOilByPackSize',
+          'totalIssuesCount',
+          'rawIssuesRowCount',
+          'totalItemsCount',
+          'issueChunkCount',
+          'itemChunkCount',
+          'minIsoDate',
+          'maxIsoDate',
+          'syncVersion',
+          'issueHeaders',
+          'itemHeaders',
+          'declarationNotes',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+
+      match /issue_chunks/{chunkId} {
+        allow get: if isValidId(reportId) && reportId == 'latest' && isValidId(chunkId);
+        allow list: if isValidId(reportId) && reportId == 'latest' &&
+          resource.data.syncVersion == get(/databases/$(database)/documents/public_reports/$(reportId)).data.syncVersion;
+
+        allow create: if isVerifiedAdmin() &&
+          isValidId(reportId) && reportId == 'latest' &&
+          isValidId(chunkId) &&
+          isValidIssueChunk(incoming()) &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/public_reports/$(reportId)) &&
+          get(/databases/$(database)/documents/public_reports/$(reportId)).data.ownerId == request.auth.uid;
+
+        allow update: if isVerifiedAdmin() &&
+          isValidId(reportId) && reportId == 'latest' &&
+          isValidId(chunkId) &&
+          isValidIssueChunk(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'chunkIndex',
+            'syncVersion',
+            'rows',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedAdmin() &&
+          isValidId(reportId) && reportId == 'latest' &&
+          isValidId(chunkId) &&
+          exists(/databases/$(database)/documents/public_reports/$(reportId)) &&
+          get(/databases/$(database)/documents/public_reports/$(reportId)).data.ownerId == request.auth.uid;
+      }
+
+      match /item_chunks/{chunkId} {
+        allow get: if isValidId(reportId) && reportId == 'latest' && isValidId(chunkId);
+        allow list: if isValidId(reportId) && reportId == 'latest' &&
+          resource.data.syncVersion == get(/databases/$(database)/documents/public_reports/$(reportId)).data.syncVersion;
+
+        allow create: if isVerifiedAdmin() &&
+          isValidId(reportId) && reportId == 'latest' &&
+          isValidId(chunkId) &&
+          isValidItemChunk(incoming()) &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/public_reports/$(reportId)) &&
+          get(/databases/$(database)/documents/public_reports/$(reportId)).data.ownerId == request.auth.uid;
+
+        allow update: if isVerifiedAdmin() &&
+          isValidId(reportId) && reportId == 'latest' &&
+          isValidId(chunkId) &&
+          isValidItemChunk(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'chunkIndex',
+            'syncVersion',
+            'rows',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedAdmin() &&
+          isValidId(reportId) && reportId == 'latest' &&
+          isValidId(chunkId) &&
+          exists(/databases/$(database)/documents/public_reports/$(reportId)) &&
+          get(/databases/$(database)/documents/public_reports/$(reportId)).data.ownerId == request.auth.uid;
+      }
+    }
+
+    // --- Publicly Readable Inventory Snapshot & Default Sheet Config (Admin-Only Write) ---
+    match /public_inventory/{reportId} {
+      allow get: if isValidId(reportId) && reportId == 'latest';
+      allow list: if false;
+
+      allow create: if isVerifiedAdmin() &&
+        isValidId(reportId) && reportId == 'latest' &&
+        isValidPublicInventory(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedAdmin() &&
+        isValidId(reportId) && reportId == 'latest' &&
+        isValidPublicInventory(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'spreadsheetId',
+          'spreadsheetInput',
+          'spreadsheetTitle',
+          'issueReportTab',
+          'itemListTab',
+          'openJobCardTab',
+          'aceMappingTab',
+          'currentStockTab',
+          'stockUpdatedAt',
+          'warehouseUpdatedAt',
+          'stockCount',
+          'issueRowCount',
+          'rawIssuesRowCount',
+          'stockChunkCount',
+          'issueChunkCount',
+          'minIsoDate',
+          'maxIsoDate',
+          'syncVersion',
+          'stockHeaders',
+          'issueHeaders',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+
+      match /stock_chunks/{chunkId} {
+        allow get: if isValidId(reportId) && reportId == 'latest' && isValidId(chunkId);
+        allow list: if isValidId(reportId) && reportId == 'latest' &&
+          resource.data.syncVersion == get(/databases/$(database)/documents/public_inventory/$(reportId)).data.syncVersion;
+
+        allow create: if isVerifiedAdmin() &&
+          isValidId(reportId) && reportId == 'latest' &&
+          isValidId(chunkId) &&
+          isValidInventoryStockChunk(incoming()) &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/public_inventory/$(reportId)) &&
+          get(/databases/$(database)/documents/public_inventory/$(reportId)).data.ownerId == request.auth.uid;
+
+        allow update: if isVerifiedAdmin() &&
+          isValidId(reportId) && reportId == 'latest' &&
+          isValidId(chunkId) &&
+          isValidInventoryStockChunk(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'chunkIndex',
+            'syncVersion',
+            'rows',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedAdmin() &&
+          isValidId(reportId) && reportId == 'latest' &&
+          isValidId(chunkId) &&
+          exists(/databases/$(database)/documents/public_inventory/$(reportId)) &&
+          get(/databases/$(database)/documents/public_inventory/$(reportId)).data.ownerId == request.auth.uid;
+      }
+
+      match /issue_chunks/{chunkId} {
+        allow get: if isValidId(reportId) && reportId == 'latest' && isValidId(chunkId);
+        allow list: if isValidId(reportId) && reportId == 'latest' &&
+          resource.data.syncVersion == get(/databases/$(database)/documents/public_inventory/$(reportId)).data.syncVersion;
+
+        allow create: if isVerifiedAdmin() &&
+          isValidId(reportId) && reportId == 'latest' &&
+          isValidId(chunkId) &&
+          isValidInventoryIssueChunk(incoming()) &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/public_inventory/$(reportId)) &&
+          get(/databases/$(database)/documents/public_inventory/$(reportId)).data.ownerId == request.auth.uid;
+
+        allow update: if isVerifiedAdmin() &&
+          isValidId(reportId) && reportId == 'latest' &&
+          isValidId(chunkId) &&
+          isValidInventoryIssueChunk(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'chunkIndex',
+            'syncVersion',
+            'rows',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedAdmin() &&
+          isValidId(reportId) && reportId == 'latest' &&
+          isValidId(chunkId) &&
+          exists(/databases/$(database)/documents/public_inventory/$(reportId)) &&
+          get(/databases/$(database)/documents/public_inventory/$(reportId)).data.ownerId == request.auth.uid;
+      }
+    }
+
+    // --- Publicly Readable Vehicle Info Snapshot (Admin-Only Write) ---
+    match /vehicle_snapshots/{snapshotId} {
+      allow get: if isValidId(snapshotId) && snapshotId == 'latest';
+      allow list: if false;
+
+      allow create: if isVerifiedAdmin() &&
+        isValidId(snapshotId) && snapshotId == 'latest' &&
+        isValidVehicleSnapshot(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedAdmin() &&
+        isValidId(snapshotId) && snapshotId == 'latest' &&
+        isValidVehicleSnapshot(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'spreadsheetTitle',
+          'openJobCardTab',
+          'jobCardCount',
+          'chunkCount',
+          'headers',
+          'syncVersion',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+
+      match /jobcard_chunks/{chunkId} {
+        allow get: if isValidId(snapshotId) && snapshotId == 'latest' && isValidId(chunkId);
+        allow list: if isValidId(snapshotId) && snapshotId == 'latest' &&
+          resource.data.syncVersion == get(/databases/$(database)/documents/vehicle_snapshots/$(snapshotId)).data.syncVersion;
+
+        allow create: if isVerifiedAdmin() &&
+          isValidId(snapshotId) && snapshotId == 'latest' &&
+          isValidId(chunkId) &&
+          isValidVehicleJobCardChunk(incoming()) &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/vehicle_snapshots/$(snapshotId)) &&
+          get(/databases/$(database)/documents/vehicle_snapshots/$(snapshotId)).data.ownerId == request.auth.uid;
+
+        allow update: if isVerifiedAdmin() &&
+          isValidId(snapshotId) && snapshotId == 'latest' &&
+          isValidId(chunkId) &&
+          isValidVehicleJobCardChunk(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'chunkIndex',
+            'syncVersion',
+            'rows',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedAdmin() &&
+          isValidId(snapshotId) && snapshotId == 'latest' &&
+          isValidId(chunkId) &&
+          exists(/databases/$(database)/documents/vehicle_snapshots/$(snapshotId)) &&
+          get(/databases/$(database)/documents/vehicle_snapshots/$(snapshotId)).data.ownerId == request.auth.uid;
+      }
+    }
+
+    // --- Publicly Readable Vehicle Model Servicing Kits (Admin-Only Write) ---
+    match /public_servicing/{snapshotId} {
+      allow get: if isValidId(snapshotId) && snapshotId == 'latest';
+      allow list: if false;
+
+      allow create: if isVerifiedAdmin() &&
+        isValidId(snapshotId) && snapshotId == 'latest' &&
+        isValidServicingSnapshot(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedAdmin() &&
+        isValidId(snapshotId) && snapshotId == 'latest' &&
+        isValidServicingSnapshot(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'kitCount',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+
+      match /model_kits/{kitId} {
+        allow get: if isValidId(snapshotId) && snapshotId == 'latest' && isValidId(kitId);
+        allow list: if isValidId(snapshotId) && snapshotId == 'latest' &&
+          resource.data.isPublic == true;
+
+        allow create: if isVerifiedAdmin() &&
+          isValidId(snapshotId) && snapshotId == 'latest' &&
+          isValidId(kitId) &&
+          isValidServicingModelKit(incoming()) &&
+          incoming().modelKey == kitId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/public_servicing/$(snapshotId)) &&
+          get(/databases/$(database)/documents/public_servicing/$(snapshotId)).data.ownerId == request.auth.uid;
+
+        allow update: if isVerifiedAdmin() &&
+          isValidId(snapshotId) && snapshotId == 'latest' &&
+          isValidId(kitId) &&
+          isValidServicingModelKit(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().modelKey == existing().modelKey &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'isPublic',
+            'modelName',
+            'labourAmt',
+            'notes',
+            'slots',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedAdmin() &&
+          isValidId(snapshotId) && snapshotId == 'latest' &&
+          isValidId(kitId) &&
+          exists(/databases/$(database)/documents/public_servicing/$(snapshotId)) &&
+          get(/databases/$(database)/documents/public_servicing/$(snapshotId)).data.ownerId == request.auth.uid;
+      }
+    }
+
+    // --- Publicly Readable Fleet Customer Directory (Admin-Only Write) ---
+    match /public_fleet/{snapshotId} {
+      allow get: if isValidId(snapshotId) && snapshotId == 'latest';
+      allow list: if false;
+
+      allow create: if isVerifiedAdmin() &&
+        isValidId(snapshotId) && snapshotId == 'latest' &&
+        isValidFleetSnapshot(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedAdmin() &&
+        isValidId(snapshotId) && snapshotId == 'latest' &&
+        isValidFleetSnapshot(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'spreadsheetTitle',
+          'fleetCustomerTab',
+          'rowCount',
+          'chunkCount',
+          'headers',
+          'extraHeaders',
+          'syncVersion',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+
+      match /row_chunks/{chunkId} {
+        allow get: if isValidId(snapshotId) && snapshotId == 'latest' && isValidId(chunkId);
+        allow list: if isValidId(snapshotId) && snapshotId == 'latest' &&
+          resource.data.syncVersion == get(/databases/$(database)/documents/public_fleet/$(snapshotId)).data.syncVersion;
+
+        allow create: if isVerifiedAdmin() &&
+          isValidId(snapshotId) && snapshotId == 'latest' &&
+          isValidId(chunkId) &&
+          isValidFleetRowChunk(incoming()) &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/public_fleet/$(snapshotId)) &&
+          get(/databases/$(database)/documents/public_fleet/$(snapshotId)).data.ownerId == request.auth.uid;
+
+        allow update: if isVerifiedAdmin() &&
+          isValidId(snapshotId) && snapshotId == 'latest' &&
+          isValidId(chunkId) &&
+          isValidFleetRowChunk(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'chunkIndex',
+            'syncVersion',
+            'rows',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedAdmin() &&
+          isValidId(snapshotId) && snapshotId == 'latest' &&
+          isValidId(chunkId) &&
+          exists(/databases/$(database)/documents/public_fleet/$(snapshotId)) &&
+          get(/databases/$(database)/documents/public_fleet/$(snapshotId)).data.ownerId == request.auth.uid;
+      }
+    }
+
+    // --- Publicly Readable Sales GoodWill Snapshot (Admin-Only Write) ---
+    match /public_goodwill/{snapshotId} {
+      allow get: if isValidId(snapshotId) && snapshotId == 'latest';
+      allow list: if false;
+
+      allow create: if isVerifiedAdmin() &&
+        isValidId(snapshotId) && snapshotId == 'latest' &&
+        isValidGoodwillSnapshot(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedAdmin() &&
+        isValidId(snapshotId) && snapshotId == 'latest' &&
+        isValidGoodwillSnapshot(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'spreadsheetTitle',
+          'revenueReportTab',
+          'aceMappingTab',
+          'rowCount',
+          'modelGroupCount',
+          'chunkCount',
+          'minIsoDate',
+          'maxIsoDate',
+          'headers',
+          'syncVersion',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+
+      match /row_chunks/{chunkId} {
+        allow get: if isValidId(snapshotId) && snapshotId == 'latest' && isValidId(chunkId);
+        allow list: if isValidId(snapshotId) && snapshotId == 'latest' &&
+          resource.data.syncVersion == get(/databases/$(database)/documents/public_goodwill/$(snapshotId)).data.syncVersion;
+
+        allow create: if isVerifiedAdmin() &&
+          isValidId(snapshotId) && snapshotId == 'latest' &&
+          isValidId(chunkId) &&
+          isValidGoodwillRowChunk(incoming()) &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/public_goodwill/$(snapshotId)) &&
+          get(/databases/$(database)/documents/public_goodwill/$(snapshotId)).data.ownerId == request.auth.uid;
+
+        allow update: if isVerifiedAdmin() &&
+          isValidId(snapshotId) && snapshotId == 'latest' &&
+          isValidId(chunkId) &&
+          isValidGoodwillRowChunk(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'chunkIndex',
+            'syncVersion',
+            'rows',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedAdmin() &&
+          isValidId(snapshotId) && snapshotId == 'latest' &&
+          isValidId(chunkId) &&
+          exists(/databases/$(database)/documents/public_goodwill/$(snapshotId)) &&
+          get(/databases/$(database)/documents/public_goodwill/$(snapshotId)).data.ownerId == request.auth.uid;
+      }
+    }
+  }
+}

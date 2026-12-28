@@ -1,0 +1,8 @@
+{
+  "name": "Remix Nitol Motors Scrap Disposal Dashboard",
+  "description": "Workshop scrap disposal report and Google Sheets analytics dashboard for tracking Engine Oil (ACE / Non ACE) and filter issues by date range and job card.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

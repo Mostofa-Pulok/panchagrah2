@@ -1,0 +1,865 @@
+{
+  "entities": {
+    "PublicReport": {
+      "title": "PublicReport",
+      "description": "Latest published workshop scrap disposal report metadata and declaration notes readable by anyone with the share link and writable only by the verified admin.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the admin who published the report."
+        },
+        "workshopName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Workshop name printed on the declaration header."
+        },
+        "spreadsheetTitle": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Title of the source Google Sheet workbook."
+        },
+        "issueReportTab": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Name of the source Issue Report tab."
+        },
+        "itemListTab": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Name of the source Item List tab."
+        },
+        "defaultStartDate": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Default start date (YYYY-MM-DD)."
+        },
+        "defaultEndDate": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Default end date (YYYY-MM-DD)."
+        },
+        "multiplyOilByPackSize": {
+          "type": "boolean",
+          "description": "Whether Engine Oil Qty is multiplied by pack size to convert to Ltr."
+        },
+        "totalIssuesCount": {
+          "type": "integer",
+          "description": "Total number of tracked issue lines stored in chunks."
+        },
+        "rawIssuesRowCount": {
+          "type": "integer",
+          "description": "Total number of raw rows in the source Issue Report tab."
+        },
+        "totalItemsCount": {
+          "type": "integer",
+          "description": "Total number of catalog rows stored in chunks."
+        },
+        "issueChunkCount": {
+          "type": "integer",
+          "description": "Number of issue_chunks documents for the current syncVersion."
+        },
+        "itemChunkCount": {
+          "type": "integer",
+          "description": "Number of item_chunks documents for the current syncVersion."
+        },
+        "minIsoDate": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Earliest issue date (YYYY-MM-DD) present in the source sheet."
+        },
+        "maxIsoDate": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Latest issue date (YYYY-MM-DD) present in the source sheet."
+        },
+        "syncVersion": {
+          "type": "integer",
+          "description": "Monotonically increasing snapshot version used to scope public chunk queries."
+        },
+        "issueHeaders": {
+          "type": "array",
+          "description": "Detected header names from the Issue Report tab (max 40)."
+        },
+        "itemHeaders": {
+          "type": "array",
+          "description": "Detected header names from the Item List tab (max 40)."
+        },
+        "declarationNotes": {
+          "type": "object",
+          "description": "Optional manual declared quantities and remarks keyed by canonical declaration row key."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-published timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "workshopName",
+        "spreadsheetTitle",
+        "issueReportTab",
+        "itemListTab",
+        "defaultStartDate",
+        "defaultEndDate",
+        "multiplyOilByPackSize",
+        "totalIssuesCount",
+        "rawIssuesRowCount",
+        "totalItemsCount",
+        "issueChunkCount",
+        "itemChunkCount",
+        "minIsoDate",
+        "maxIsoDate",
+        "syncVersion",
+        "issueHeaders",
+        "itemHeaders",
+        "declarationNotes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "IssueChunk": {
+      "title": "IssueChunk",
+      "description": "A chunked array (up to 350 items) of tracked Issue Report rows for a specific syncVersion.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chunkIndex": {
+          "type": "integer"
+        },
+        "syncVersion": {
+          "type": "integer"
+        },
+        "rows": {
+          "type": "array",
+          "description": "Compact native map entries representing tracked issue lines (max 350)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "chunkIndex", "syncVersion", "rows", "updatedAt"]
+    },
+    "ItemChunk": {
+      "title": "ItemChunk",
+      "description": "A chunked array (up to 400 items) of Item List catalog rows for a specific syncVersion.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chunkIndex": {
+          "type": "integer"
+        },
+        "syncVersion": {
+          "type": "integer"
+        },
+        "rows": {
+          "type": "array",
+          "description": "Compact native map entries representing catalog items (max 400)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "chunkIndex", "syncVersion", "rows", "updatedAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Server-managed RBAC allowlist document granting admin sync rights.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        }
+      },
+      "required": ["role"]
+    },
+    "PublicInventory": {
+      "title": "PublicInventory",
+      "description": "Latest published Spare Parts & Lubricants inventory snapshot metadata and default Google Sheet link/tab configuration readable without login and writable only by the verified admin.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the admin who published the inventory snapshot."
+        },
+        "spreadsheetId": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^[a-zA-Z0-9_\\-]*$",
+          "description": "Default Google Spreadsheet ID used for auto-refresh after login."
+        },
+        "spreadsheetInput": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Default Google Sheet URL or ID entered by the admin."
+        },
+        "spreadsheetTitle": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Title of the source Google Sheet workbook."
+        },
+        "issueReportTab": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Default Issue Report tab name."
+        },
+        "itemListTab": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Default Item List tab name."
+        },
+        "openJobCardTab": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Default All Open JobCard tab name."
+        },
+        "aceMappingTab": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Default ACE or Non ACE tab name."
+        },
+        "currentStockTab": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Default Current Stock tab name."
+        },
+        "stockUpdatedAt": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Stock update date label read from cell D1."
+        },
+        "warehouseUpdatedAt": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Warehouse update date label read from cell Q1."
+        },
+        "stockCount": {
+          "type": "integer",
+          "description": "Total number of Current Stock SKUs stored in chunks."
+        },
+        "issueRowCount": {
+          "type": "integer",
+          "description": "Total number of compact Issue Report rows stored for Inventory analytics."
+        },
+        "rawIssuesRowCount": {
+          "type": "integer",
+          "description": "Total raw rows in the source Issue Report tab."
+        },
+        "stockChunkCount": {
+          "type": "integer",
+          "description": "Number of stock_chunks documents for the current syncVersion."
+        },
+        "issueChunkCount": {
+          "type": "integer",
+          "description": "Number of issue_chunks documents for the current syncVersion."
+        },
+        "minIsoDate": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Earliest issue date (YYYY-MM-DD) in the snapshot."
+        },
+        "maxIsoDate": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Latest issue date (YYYY-MM-DD) in the snapshot."
+        },
+        "syncVersion": {
+          "type": "integer",
+          "description": "Monotonically increasing snapshot version used to scope public chunk queries."
+        },
+        "stockHeaders": {
+          "type": "array",
+          "description": "Detected header names from the Current Stock tab (max 40)."
+        },
+        "issueHeaders": {
+          "type": "array",
+          "description": "Detected header names from the Issue Report tab (max 40)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-published timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "spreadsheetId",
+        "spreadsheetInput",
+        "spreadsheetTitle",
+        "issueReportTab",
+        "itemListTab",
+        "openJobCardTab",
+        "aceMappingTab",
+        "currentStockTab",
+        "stockUpdatedAt",
+        "warehouseUpdatedAt",
+        "stockCount",
+        "issueRowCount",
+        "rawIssuesRowCount",
+        "stockChunkCount",
+        "issueChunkCount",
+        "minIsoDate",
+        "maxIsoDate",
+        "syncVersion",
+        "stockHeaders",
+        "issueHeaders",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InventoryStockChunk": {
+      "title": "InventoryStockChunk",
+      "description": "A chunked array (up to 350 entries) of Current Stock catalog rows for a specific syncVersion.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chunkIndex": {
+          "type": "integer"
+        },
+        "syncVersion": {
+          "type": "integer"
+        },
+        "rows": {
+          "type": "array",
+          "description": "Compact native map entries representing Current Stock SKUs (max 350)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "chunkIndex", "syncVersion", "rows", "updatedAt"]
+    },
+    "InventoryIssueChunk": {
+      "title": "InventoryIssueChunk",
+      "description": "A chunked array (up to 350 entries) of compact Issue Report movement rows (no customer PII) for a specific syncVersion.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chunkIndex": {
+          "type": "integer"
+        },
+        "syncVersion": {
+          "type": "integer"
+        },
+        "rows": {
+          "type": "array",
+          "description": "Compact native map entries representing part/lubricant issue movements (max 350)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "chunkIndex", "syncVersion", "rows", "updatedAt"]
+    },
+    "AppUser": {
+      "title": "AppUser",
+      "description": "Registered Google user profile for admin directory, blocking, and removal (PII isolated to owner and verified admin only).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the user."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Verified Google account email."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Display name from Google profile."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Optional profile image URL."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "user"],
+          "description": "Application access role."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "blocked"],
+          "description": "Active or blocked access status managed by admin."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "First sign-in server timestamp."
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Latest sign-in server timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last modification server timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "photoURL",
+        "role",
+        "status",
+        "createdAt",
+        "lastLoginAt",
+        "updatedAt"
+      ]
+    },
+    "VehicleSnapshot": {
+      "title": "VehicleSnapshot",
+      "description": "Latest synced All Open JobCard snapshot metadata readable only by verified non-blocked signed-in users and admin (contains customer/vehicle PII).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "spreadsheetTitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "openJobCardTab": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "jobCardCount": {
+          "type": "integer"
+        },
+        "chunkCount": {
+          "type": "integer"
+        },
+        "headers": {
+          "type": "array",
+          "description": "Detected headers from All Open JobCard tab (max 40)."
+        },
+        "syncVersion": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "spreadsheetTitle",
+        "openJobCardTab",
+        "jobCardCount",
+        "chunkCount",
+        "headers",
+        "syncVersion",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VehicleJobCardChunk": {
+      "title": "VehicleJobCardChunk",
+      "description": "Chunked array (up to 300 rows) of All Open JobCard records for Vehicle Info lookup, restricted to active signed-in users and admin.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chunkIndex": {
+          "type": "integer"
+        },
+        "syncVersion": {
+          "type": "integer"
+        },
+        "rows": {
+          "type": "array",
+          "description": "Compact native map entries representing Job Card rows (max 300)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "chunkIndex", "syncVersion", "rows", "updatedAt"]
+    },
+    "ServicingSnapshot": {
+      "title": "ServicingSnapshot",
+      "description": "Metadata document for saved vehicle model general servicing kits (publicly readable, admin-only write).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kitCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "kitCount", "createdAt", "updatedAt"]
+    },
+    "ServicingModelKit": {
+      "title": "ServicingModelKit",
+      "description": "Saved general servicing spare parts kit (Engine Oil, Oil/Fuel/Air Filters, optional MRP discounts) for a single vehicle model.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "modelName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "modelKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "labourAmt": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "slots": {
+          "type": "array",
+          "description": "Selected servicing part slots (max 24) with qty and optional MRP discount."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "isPublic",
+        "modelName",
+        "modelKey",
+        "labourAmt",
+        "notes",
+        "slots",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FleetSnapshot": {
+      "title": "FleetSnapshot",
+      "description": "Metadata for the publicly readable Fleet Customer directory synced from the Google Sheet 'Fleet Customer' tab (admin-only write).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "spreadsheetTitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "fleetCustomerTab": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "rowCount": {
+          "type": "integer"
+        },
+        "chunkCount": {
+          "type": "integer"
+        },
+        "headers": {
+          "type": "array",
+          "description": "Detected header names from the Fleet Customer tab (max 40)."
+        },
+        "extraHeaders": {
+          "type": "array",
+          "description": "Additional custom column names preserved from the Fleet Customer tab (max 20)."
+        },
+        "syncVersion": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "spreadsheetTitle",
+        "fleetCustomerTab",
+        "rowCount",
+        "chunkCount",
+        "headers",
+        "extraHeaders",
+        "syncVersion",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FleetRowChunk": {
+      "title": "FleetRowChunk",
+      "description": "Chunked array (up to 250 entries) of Fleet Customer rows scoped by syncVersion.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chunkIndex": {
+          "type": "integer"
+        },
+        "syncVersion": {
+          "type": "integer"
+        },
+        "rows": {
+          "type": "array",
+          "description": "Compact native map entries representing Fleet Customer rows (max 250)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "chunkIndex", "syncVersion", "rows", "updatedAt"]
+    },
+    "GoodwillSnapshot": {
+      "title": "GoodwillSnapshot",
+      "description": "Metadata for the publicly readable Sales GoodWill report synced from Google Sheet 'Revenue Report' and 'ACE or Non ACE' tabs (admin-only write).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "spreadsheetTitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "revenueReportTab": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "aceMappingTab": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "rowCount": {
+          "type": "integer"
+        },
+        "modelGroupCount": {
+          "type": "integer"
+        },
+        "chunkCount": {
+          "type": "integer"
+        },
+        "minIsoDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "maxIsoDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "headers": {
+          "type": "array",
+          "description": "Detected header names from the Revenue Report tab (max 40)."
+        },
+        "syncVersion": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "spreadsheetTitle",
+        "revenueReportTab",
+        "aceMappingTab",
+        "rowCount",
+        "modelGroupCount",
+        "chunkCount",
+        "minIsoDate",
+        "maxIsoDate",
+        "headers",
+        "syncVersion",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GoodwillRowChunk": {
+      "title": "GoodwillRowChunk",
+      "description": "Chunked array (up to 300 entries) of Revenue Report credit (C_) rows or ACE/Non-ACE model group mappings scoped by syncVersion.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chunkIndex": {
+          "type": "integer"
+        },
+        "syncVersion": {
+          "type": "integer"
+        },
+        "rows": {
+          "type": "array",
+          "description": "Compact native map entries representing credit revenue rows or model goodwill groups (max 300)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "chunkIndex", "syncVersion", "rows", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/public_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/PublicReport" },
+      "description": "Publicly readable (no login required) workshop report metadata; writable strictly by verified admin."
+    },
+    "/public_reports/{reportId}/issue_chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/IssueChunk" },
+      "description": "Publicly readable chunked tracked issue lines scoped by syncVersion; writable strictly by verified admin."
+    },
+    "/public_reports/{reportId}/item_chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/ItemChunk" },
+      "description": "Publicly readable chunked item catalog rows scoped by syncVersion; writable strictly by verified admin."
+    },
+    "/public_inventory/{reportId}": {
+      "schema": { "$ref": "#/entities/PublicInventory" },
+      "description": "Publicly readable (no login required) inventory snapshot metadata and default Google Sheet link/tab configuration; writable strictly by verified admin."
+    },
+    "/public_inventory/{reportId}/stock_chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/InventoryStockChunk" },
+      "description": "Publicly readable chunked Current Stock rows scoped by syncVersion; writable strictly by verified admin."
+    },
+    "/public_inventory/{reportId}/issue_chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/InventoryIssueChunk" },
+      "description": "Publicly readable chunked Inventory movement rows scoped by syncVersion; writable strictly by verified admin."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Locked RBAC admin lookup collection (read-own-only, no client writes)."
+    },
+    "/app_users/{uid}": {
+      "schema": { "$ref": "#/entities/AppUser" },
+      "description": "PII-isolated user directory readable by owner or verified admin; listing, blocking, and removal restricted strictly to verified admin."
+    },
+    "/vehicle_snapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/VehicleSnapshot" },
+      "description": "PII-isolated Vehicle Info snapshot metadata readable only by verified non-blocked signed-in users or verified admin; writable strictly by verified admin."
+    },
+    "/vehicle_snapshots/{snapshotId}/jobcard_chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/VehicleJobCardChunk" },
+      "description": "PII-isolated chunked All Open JobCard records scoped by syncVersion, readable only by verified non-blocked signed-in users or admin."
+    },
+    "/public_servicing/{snapshotId}": {
+      "schema": { "$ref": "#/entities/ServicingSnapshot" },
+      "description": "Publicly readable metadata for saved model general servicing kits; writable strictly by verified admin."
+    },
+    "/public_servicing/{snapshotId}/model_kits/{kitId}": {
+      "schema": { "$ref": "#/entities/ServicingModelKit" },
+      "description": "Publicly readable saved general servicing parts kits per vehicle model (isPublic == true); writable strictly by verified admin."
+    },
+    "/public_fleet/{snapshotId}": {
+      "schema": { "$ref": "#/entities/FleetSnapshot" },
+      "description": "Publicly readable Fleet Customer directory metadata synced from Google Sheets; writable strictly by verified admin."
+    },
+    "/public_fleet/{snapshotId}/row_chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/FleetRowChunk" },
+      "description": "Publicly readable chunked Fleet Customer rows scoped by syncVersion; writable strictly by verified admin."
+    },
+    "/public_goodwill/{snapshotId}": {
+      "schema": { "$ref": "#/entities/GoodwillSnapshot" },
+      "description": "Publicly readable Sales GoodWill snapshot metadata synced from Revenue Report and ACE or Non ACE tabs; writable strictly by verified admin."
+    },
+    "/public_goodwill/{snapshotId}/row_chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/GoodwillRowChunk" },
+      "description": "Publicly readable chunked Revenue Report credit rows and model goodwill group mappings scoped by syncVersion; writable strictly by verified admin."
+    }
+  }
+}
