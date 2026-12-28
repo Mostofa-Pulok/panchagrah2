@@ -1,4 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  TATA_TRUCK_META,
+  TataTruckGraphic,
+  type TataTruckModel,
+} from './TataTruckGraphic';
 
 interface SpeedometerBootLoaderProps {
   /** Set true once initial dashboard data (or onboarding fallback) is ready to reveal. */
@@ -99,6 +104,10 @@ export function SpeedometerBootLoader({
 }: SpeedometerBootLoaderProps) {
   const [progress, setProgress] = useState(0);
   const [phase, setPhase] = useState<LoaderPhase>('loading');
+  // Randomize which side/end LPT 3118 and Signa 2518 appear on each load
+  const [truckOrder] = useState<[TataTruckModel, TataTruckModel]>(() =>
+    Math.random() < 0.5 ? ['lpt3118', 'signa2518'] : ['signa2518', 'lpt3118']
+  );
   const isReadyRef = useRef(isReady);
   const onCompleteRef = useRef(onComplete);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -355,13 +364,31 @@ export function SpeedometerBootLoader({
   const innerOffset = dialGeometry.innerArcLength * (1 - clamped / 100);
   const activeSegments = Math.round((clamped / 100) * LED_SEGMENTS);
   const isRedline = clamped >= 84;
+  const isBursting = phase === 'burst' || phase === 'exit';
+  const isPeak = phase === 'peak';
 
-  const gaugeWrapperClass =
-    phase === 'peak'
-      ? 'animate-speedo-peak'
-      : phase === 'burst' || phase === 'exit'
-        ? 'animate-speedo-boom pointer-events-none'
-        : '';
+  // Smooth ease-out approach curve for converging TATA trucks
+  const approach = 1 - Math.pow(1 - clamped / 100, 2.4);
+  const truckOpacity = isBursting ? 0 : 0.25 + approach * 0.75;
+  const truckScale = isPeak ? 1.02 : 0.9 + approach * 0.1;
+
+  // Desktop horizontal travel (px outward from speedometer bezel)
+  const leftTruckX = isBursting ? -260 : isPeak ? 8 : -(1 - approach) * 280;
+  const rightTruckX = isBursting ? 260 : isPeak ? -8 : (1 - approach) * 280;
+
+  // Mobile vertical travel (px outward above/below speedometer bezel)
+  const topTruckY = isBursting ? -180 : isPeak ? 6 : -(1 - approach) * 140;
+  const bottomTruckY = isBursting ? 180 : isPeak ? -6 : (1 - approach) * 140;
+
+  const [firstTruck, secondTruck] = truckOrder;
+  const firstMeta = TATA_TRUCK_META[firstTruck];
+  const secondMeta = TATA_TRUCK_META[secondTruck];
+
+  const gaugeWrapperClass = isPeak
+    ? 'animate-speedo-peak'
+    : isBursting
+      ? 'animate-speedo-boom pointer-events-none'
+      : '';
 
   return (
     <div
@@ -416,9 +443,120 @@ export function SpeedometerBootLoader({
         </div>
       )}
 
+      {/* Subtle horizontal highway axis on desktop connecting approaching trucks */}
+      <div
+        aria-hidden="true"
+        className="hidden md:block absolute inset-x-0 top-1/2 translate-y-[40px] lg:translate-y-[46px] xl:translate-y-[53px] h-[1px] pointer-events-none transition-opacity duration-300"
+        style={{
+          background:
+            'linear-gradient(90deg, transparent 0%, rgba(148,163,184,0.16) 18%, rgba(96,165,250,0.34) 50%, rgba(148,163,184,0.16) 82%, transparent 100%)',
+          opacity: isBursting ? 0 : 0.9,
+        }}
+      />
+
+      {/* Desktop Left TATA Truck (approaches horizontally toward speedometer) */}
+      <div
+        aria-hidden="true"
+        className="hidden md:flex flex-col items-center absolute top-1/2 right-[calc(50%+172px)] lg:right-[calc(50%+192px)] w-[215px] lg:w-[290px] xl:w-[335px] pointer-events-none"
+        style={{
+          transform: `translate3d(${leftTruckX.toFixed(1)}px, -50%, 0) scale(${truckScale.toFixed(3)})`,
+          opacity: truckOpacity,
+          transition: isBursting
+            ? 'transform 520ms cubic-bezier(0.16, 1, 0.3, 1), opacity 380ms ease-out'
+            : isPeak
+              ? 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)'
+              : undefined,
+        }}
+      >
+        <TataTruckGraphic model={firstTruck} progress={clamped} highBeam={isPeak} className="w-full" />
+        <div className="absolute -bottom-5 inset-x-0 flex items-center justify-center gap-2 text-[11px] font-mono tracking-[0.18em]">
+          <span className="text-slate-400">TATA</span>
+          <span className="text-slate-600" aria-hidden="true">·</span>
+          <span className={`font-semibold ${firstMeta.accentClass}`}>{firstMeta.name}</span>
+        </div>
+      </div>
+
+      {/* Desktop Right TATA Truck (mirrored facing inward toward speedometer) */}
+      <div
+        aria-hidden="true"
+        className="hidden md:flex flex-col items-center absolute top-1/2 left-[calc(50%+172px)] lg:left-[calc(50%+192px)] w-[215px] lg:w-[290px] xl:w-[335px] pointer-events-none"
+        style={{
+          transform: `translate3d(${rightTruckX.toFixed(1)}px, -50%, 0) scale(${truckScale.toFixed(3)})`,
+          opacity: truckOpacity,
+          transition: isBursting
+            ? 'transform 520ms cubic-bezier(0.16, 1, 0.3, 1), opacity 380ms ease-out'
+            : isPeak
+              ? 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)'
+              : undefined,
+        }}
+      >
+        <TataTruckGraphic
+          model={secondTruck}
+          progress={clamped}
+          facingLeft
+          highBeam={isPeak}
+          className="w-full"
+        />
+        <div className="absolute -bottom-5 inset-x-0 flex items-center justify-center gap-2 text-[11px] font-mono tracking-[0.18em]">
+          <span className="text-slate-400">TATA</span>
+          <span className="text-slate-600" aria-hidden="true">·</span>
+          <span className={`font-semibold ${secondMeta.accentClass}`}>{secondMeta.name}</span>
+        </div>
+      </div>
+
+      {/* Mobile Top TATA Truck (approaches vertically downward toward speedometer) */}
+      <div
+        aria-hidden="true"
+        className="flex md:hidden flex-col items-center absolute left-1/2 bottom-[calc(50%+148px)] sm:bottom-[calc(50%+178px)] w-[224px] sm:w-[264px] pointer-events-none"
+        style={{
+          transform: `translate3d(-50%, ${topTruckY.toFixed(1)}px, 0) scale(${truckScale.toFixed(3)})`,
+          opacity: truckOpacity,
+          transition: isBursting
+            ? 'transform 500ms cubic-bezier(0.16, 1, 0.3, 1), opacity 360ms ease-out'
+            : isPeak
+              ? 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)'
+              : undefined,
+        }}
+      >
+        <div className="mb-1 flex items-center gap-1.5 text-[10px] font-mono tracking-[0.18em]">
+          <span className="text-slate-400">TATA</span>
+          <span className="text-slate-600" aria-hidden="true">·</span>
+          <span className={`font-semibold ${firstMeta.accentClass}`}>{firstMeta.name}</span>
+        </div>
+        <TataTruckGraphic model={firstTruck} progress={clamped} highBeam={isPeak} className="w-full" />
+      </div>
+
+      {/* Mobile Bottom TATA Truck (approaches vertically upward toward speedometer) */}
+      <div
+        aria-hidden="true"
+        className="flex md:hidden flex-col items-center absolute left-1/2 top-[calc(50%+158px)] sm:top-[calc(50%+186px)] w-[224px] sm:w-[264px] pointer-events-none"
+        style={{
+          transform: `translate3d(-50%, ${bottomTruckY.toFixed(1)}px, 0) scale(${truckScale.toFixed(3)})`,
+          opacity: truckOpacity,
+          transition: isBursting
+            ? 'transform 500ms cubic-bezier(0.16, 1, 0.3, 1), opacity 360ms ease-out'
+            : isPeak
+              ? 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)'
+              : undefined,
+        }}
+      >
+        <TataTruckGraphic
+          model={secondTruck}
+          progress={clamped}
+          facingLeft
+          highBeam={isPeak}
+          className="w-full"
+        />
+        <div className="mt-1 flex items-center gap-1.5 text-[10px] font-mono tracking-[0.18em]">
+          <span className="text-slate-400">TATA</span>
+          <span className="text-slate-600" aria-hidden="true">·</span>
+          <span className={`font-semibold ${secondMeta.accentClass}`}>{secondMeta.name}</span>
+        </div>
+      </div>
+
       {/* Digital-Analog Speedometer Cluster */}
       <div className={`relative flex flex-col items-center justify-center ${gaugeWrapperClass}`}>
-        <div className="relative w-[290px] h-[290px] sm:w-[348px] sm:h-[348px]">
+        <div className="relative w-[248px] h-[248px] sm:w-[318px] sm:h-[318px] md:w-[348px] md:h-[348px]">
           <svg
             viewBox="0 0 360 360"
             className="w-full h-full drop-shadow-[0_24px_60px_rgba(0,0,0,0.75)]"
@@ -663,10 +801,10 @@ export function SpeedometerBootLoader({
           </svg>
 
           {/* Integrated recessed digital readout window */}
-          <div className="absolute inset-x-0 bottom-[26px] sm:bottom-[34px] flex flex-col items-center pointer-events-none">
+          <div className="absolute inset-x-0 bottom-[18px] sm:bottom-[28px] md:bottom-[34px] flex flex-col items-center pointer-events-none">
             <div className="flex items-baseline gap-0.5 leading-none">
               <span
-                className={`font-mono tabular-nums text-[44px] sm:text-[52px] font-bold tracking-tight transition-colors duration-150 ${
+                className={`font-mono tabular-nums text-[36px] sm:text-[46px] md:text-[52px] font-bold tracking-tight transition-colors duration-150 ${
                   isRedline
                     ? 'text-white drop-shadow-[0_0_16px_rgba(239,68,68,0.65)]'
                     : 'text-slate-50 drop-shadow-[0_0_14px_rgba(59,130,246,0.55)]'
@@ -674,13 +812,13 @@ export function SpeedometerBootLoader({
               >
                 {displayPct}
               </span>
-              <span className="font-mono text-base sm:text-lg font-semibold text-slate-400">
+              <span className="font-mono text-sm sm:text-base md:text-lg font-semibold text-slate-400">
                 %
               </span>
             </div>
 
             {/* 20-segment digital LED throttle bar */}
-            <div className="mt-2.5 flex items-center gap-[3px]" aria-hidden="true">
+            <div className="mt-2 sm:mt-2.5 flex items-center gap-[2.5px] sm:gap-[3px]" aria-hidden="true">
               {Array.from({ length: LED_SEGMENTS }).map((_, i) => {
                 const active = i < activeSegments;
                 const segColor =
@@ -694,7 +832,7 @@ export function SpeedometerBootLoader({
                 return (
                   <span
                     key={i}
-                    className={`w-[5px] sm:w-[6px] h-[5px] rounded-[1.5px] transition-colors duration-75 ${
+                    className={`w-[4px] sm:w-[5px] md:w-[6px] h-[4.5px] sm:h-[5px] rounded-[1.5px] transition-colors duration-75 ${
                       active ? segColor : 'bg-slate-800'
                     }`}
                   />
@@ -702,12 +840,11 @@ export function SpeedometerBootLoader({
               })}
             </div>
           </div>
+          {/* Quiet clean word below gauge */}
+          <p className="absolute -bottom-6 md:-bottom-7 inset-x-0 text-center text-[11px] sm:text-xs font-medium tracking-[0.22em] text-slate-400">
+            {phase === 'peak' ? 'READY' : 'LOADING'}
+          </p>
         </div>
-
-        {/* Quiet clean word below gauge */}
-        <p className="mt-2 text-xs font-medium tracking-[0.22em] text-slate-400">
-          {phase === 'peak' ? 'READY' : 'LOADING'}
-        </p>
       </div>
 
       {/* Explosive Brand Glimpse Reveal — PTS-A Panchagrah */}
