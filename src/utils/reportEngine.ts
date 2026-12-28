@@ -640,6 +640,10 @@ export function parseOpenJobCardTab(rows: string[][], tabName: string): ParsedOp
     const parsedDate = rawJobDate ? parseSheetDate(rawJobDate) : null;
     const rawKm = kmIdx !== -1 ? (r[kmIdx] ?? '').trim() : '';
 
+    const rawVehRegNo = (vehRegIdx !== -1 ? (r[vehRegIdx] ?? '') : (r[6] ?? '')).trim();
+    const rawChassisNo = (chassisNoIdx !== -1 ? (r[chassisNoIdx] ?? '') : (r[9] ?? '')).trim();
+    const vehRegNo = resolveDisplayVehicleReg(rawVehRegNo, rawChassisNo);
+
     const entry: JobCardLookupEntry = {
       sl: slIdx !== -1 ? (r[slIdx] ?? '').trim() : String(i + 1),
       jobCardNo,
@@ -650,11 +654,11 @@ export function parseOpenJobCardTab(rows: string[][], tabName: string): ParsedOp
       isoDate: parsedDate ? toIsoDate(parsedDate) : null,
       customerName: customerIdx !== -1 ? (r[customerIdx] ?? '').trim() : '',
       model,
-      vehRegNo: (vehRegIdx !== -1 ? (r[vehRegIdx] ?? '') : (r[6] ?? '')).trim(),
+      vehRegNo,
       rawKm,
       km: rawKm ? parseNumber(rawKm) : 0,
       engineNo: engineNoIdx !== -1 ? (r[engineNoIdx] ?? '').trim() : '',
-      chassisNo: chassisNoIdx !== -1 ? (r[chassisNoIdx] ?? '').trim() : '',
+      chassisNo: rawChassisNo,
       floorGroup: floorGroupIdx !== -1 ? (r[floorGroupIdx] ?? '').trim() : '',
       closeStatus: closeStatusIdx !== -1 ? (r[closeStatusIdx] ?? '').trim() : '',
       billStatus: billStatusIdx !== -1 ? (r[billStatusIdx] ?? '').trim() : '',
@@ -747,12 +751,75 @@ function parseAceFromMappingRow(
   return null;
 }
 
+export function resolveDisplayVehicleReg(
+  rawRegNo: string | undefined,
+  rawChassisNo: string | undefined
+): string {
+  const reg = (rawRegNo ?? '').trim();
+  const chassis = (rawChassisNo ?? '').trim();
+  if (!chassis) return reg;
+  if (!reg) return chassis;
+
+  const regCompact = reg.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const chassisCompact = chassis.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!chassisCompact) return reg;
+
+  // Empty or generic placeholder reg values (e.g. N/A, ON TEST, NEW, UNREG)
+  if (
+    !regCompact ||
+    /^(NA|NIL|NONE|NEW|ONTEST|UNREG|UNREGISTERED|UR|TEMP|TBA|PENDING|WITHOUTNO|NONUMBER|CHASSIS|CHASIS)$/.test(
+      regCompact
+    )
+  ) {
+    return chassis;
+  }
+
+  // Exact match with full chassis number
+  if (regCompact === chassisCompact) {
+    return chassis;
+  }
+
+  // Direct suffix match: 4 or more trailing chars/digits of the chassis number
+  if (
+    regCompact.length >= 4 &&
+    chassisCompact.length > regCompact.length &&
+    chassisCompact.endsWith(regCompact)
+  ) {
+    return chassis;
+  }
+
+  // Placeholder prefix + trailing 4+ chassis chars (e.g. CH-12345, C/N 12345, ON TEST 12345)
+  const strippedPrefix = reg
+    .replace(/^(?:on\s*test|un[-\s]*reg(?:istered)?|u\s*\/\s*r|chassis|chasis|c\s*\/\s*n|ch\.?|new|temp|n\s*\/\s*a|nil)[\s\-:/#.]*/i, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+  if (
+    strippedPrefix.length >= 4 &&
+    strippedPrefix.length < regCompact.length &&
+    chassisCompact.length >= strippedPrefix.length &&
+    chassisCompact.endsWith(strippedPrefix)
+  ) {
+    return chassis;
+  }
+
+  return reg;
+}
+
 export function parseGoodwillGroup(raw: string | undefined): GoodwillGroupKey | null {
   const s = (raw ?? '')
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .trim();
   if (!s) return null;
+  if (/\bintra\b/.test(s)) {
+    return 'tata_intra';
+  }
+  if (/\b207\b|xenon/.test(s)) {
+    return '207_xenon';
+  }
+  if (/\bbus\b/.test(s)) {
+    return 'bus';
+  }
   if (s.includes('above') || />\s*1109/.test(s) || /1109\s*\+/.test(s) || s.includes('above1109')) {
     return 'non_ace_above_1109';
   }

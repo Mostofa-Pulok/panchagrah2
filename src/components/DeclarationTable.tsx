@@ -246,13 +246,13 @@ export function DeclarationTable({
               >
                 {report.rows.engineOilCombinedQty > 0 ? (
                   <div className="flex flex-col items-center justify-center gap-0.5 leading-tight">
-                    <div className="text-[11px] font-normal text-slate-500 whitespace-nowrap print:text-black">
+                    <div className="text-[9.5px] print:text-[8px] font-normal text-slate-500 whitespace-nowrap leading-none print:text-black">
                       ACE ({formatQty(engineOilAce.totalQty)})
                     </div>
-                    <div className="text-sm font-bold text-slate-900 my-0.5 print:text-black">
+                    <div className="font-mono tabular-nums font-medium text-slate-900 my-0.5 print:text-black">
                       {formatQty(report.rows.engineOilCombinedQty)}
                     </div>
-                    <div className="text-[11px] font-normal text-slate-500 whitespace-nowrap print:text-black">
+                    <div className="text-[9.5px] print:text-[8px] font-normal text-slate-500 whitespace-nowrap leading-none print:text-black">
                       Non ACE ({formatQty(engineOilNonAce.totalQty)})
                     </div>
                   </div>

@@ -644,7 +644,7 @@ export default function App() {
           }}
           className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
         >
-          PTS-A Panchagarh
+          PTS-A Panchagrah2
         </a>
 
         <nav className="hidden md:flex items-center gap-4 lg:gap-5 text-sm font-medium overflow-x-auto">

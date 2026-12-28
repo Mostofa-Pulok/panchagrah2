@@ -10,6 +10,7 @@ import {
   parseGoodwillGroup,
   parseNumber,
   parseSheetDate,
+  resolveDisplayVehicleReg,
   toIsoDate,
   type ParsedAceMapping,
   type ParsedOpenJobCards,
@@ -24,10 +25,22 @@ export interface GoodwillGroupDefinition {
 
 export const GOODWILL_GROUPS: GoodwillGroupDefinition[] = [
   {
-    key: 'non_ace_above_1109',
-    sheetTabName: 'NON ACE Above 1109',
-    shortLabel: 'NON ACE, Above 1109',
-    reportTitle: 'SUMMARY OF GOODWILL BILLS FOR NML - SALES DIVISION(NON ACE, Above 1109)',
+    key: 'ace',
+    sheetTabName: 'ACE',
+    shortLabel: 'ACE',
+    reportTitle: 'SUMMARY OF GOODWILL BILLS FOR NML - SALES DIVISION ( ACE )',
+  },
+  {
+    key: 'tata_intra',
+    sheetTabName: 'TATA Intra',
+    shortLabel: 'TATA Intra',
+    reportTitle: 'SUMMARY OF GOODWILL BILLS FOR NML - SALES DIVISION (TATA Intra)',
+  },
+  {
+    key: '207_xenon',
+    sheetTabName: '207 & XENON',
+    shortLabel: '207 & XENON',
+    reportTitle: 'SUMMARY OF GOODWILL BILLS FOR NML - SALES DIVISION (207 & XENON )',
   },
   {
     key: 'non_ace_407_1109',
@@ -36,10 +49,16 @@ export const GOODWILL_GROUPS: GoodwillGroupDefinition[] = [
     reportTitle: 'SUMMARY OF GOODWILL BILLS FOR NML - SALES DIVISION(NON ACE,407 TO 1109)',
   },
   {
-    key: 'ace',
-    sheetTabName: 'ACE',
-    shortLabel: 'ACE',
-    reportTitle: 'SUMMARY OF GOODWILL BILLS FOR NML - SALES DIVISION ( ACE )',
+    key: 'non_ace_above_1109',
+    sheetTabName: 'NON ACE Above 1109',
+    shortLabel: 'NON ACE, Above 1109',
+    reportTitle: 'SUMMARY OF GOODWILL BILLS FOR NML - SALES DIVISION(NON ACE, Above 1109)',
+  },
+  {
+    key: 'bus',
+    sheetTabName: 'BUS',
+    shortLabel: 'BUS',
+    reportTitle: 'SUMMARY OF GOODWILL BILLS FOR NML - SALES DIVISION(BUS)',
   },
 ];
 
@@ -601,9 +620,12 @@ export function buildGoodwillReport(params: {
   }
 
   const groupBuckets: Record<GoodwillGroupKey, GoodwillBillRow[]> = {
-    non_ace_above_1109: [],
-    non_ace_407_1109: [],
     ace: [],
+    tata_intra: [],
+    '207_xenon': [],
+    non_ace_407_1109: [],
+    non_ace_above_1109: [],
+    bus: [],
   };
   const unassignedRows: GoodwillBillRow[] = [];
   const unmatchedJobCards: string[] = [];
@@ -630,7 +652,7 @@ export function buildGoodwillReport(params: {
       jobNo: agg.jobNo,
       customerName: jc?.customerName ?? '',
       model,
-      vehRegNo: jc?.vehRegNo || jc?.chassisNo || '',
+      vehRegNo: resolveDisplayVehicleReg(jc?.vehRegNo, jc?.chassisNo),
       partsAmount,
       laborAmount,
       totalBillAmount,

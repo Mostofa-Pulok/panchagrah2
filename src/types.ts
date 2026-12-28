@@ -7,7 +7,13 @@ export type CanonicalItemName =
 
 export type AceCategory = 'ACE' | 'Non ACE';
 
-export type GoodwillGroupKey = 'non_ace_above_1109' | 'non_ace_407_1109' | 'ace';
+export type GoodwillGroupKey =
+  | 'ace'
+  | 'tata_intra'
+  | '207_xenon'
+  | 'non_ace_407_1109'
+  | 'non_ace_above_1109'
+  | 'bus';
 
 export type ServiceBucket = 'free' | 'chargeable';
 
