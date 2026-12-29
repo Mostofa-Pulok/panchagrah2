@@ -224,16 +224,23 @@ export default function App() {
     saveLocalServicingDrafts(localServicingDrafts);
   }, [localServicingDrafts]);
 
-  // Automatically keep Scrap Count's end date synced to the latest date in the Issue Report sheet
-  useEffect(() => {
-    if (!parsedIssues || !autoFollowEndDateRef.current) return;
-    let latestIso = '';
-    for (const row of parsedIssues.rawRows) {
-      if (row.isoDate && row.isoDate > latestIso) {
-        latestIso = row.isoDate;
+  const issueDateBounds = useMemo(() => {
+    let minIso = '';
+    let maxIso = '';
+    if (parsedIssues) {
+      for (const row of parsedIssues.rawRows) {
+        if (!row.isoDate) continue;
+        if (!minIso || row.isoDate < minIso) minIso = row.isoDate;
+        if (!maxIso || row.isoDate > maxIso) maxIso = row.isoDate;
       }
     }
-    if (!latestIso) return;
+    return { minIso, maxIso };
+  }, [parsedIssues]);
+
+  // Automatically keep Scrap Count's end date synced to the latest date in the Issue Report sheet
+  useEffect(() => {
+    const latestIso = issueDateBounds.maxIso;
+    if (!latestIso || !autoFollowEndDateRef.current) return;
     setSettings((prev) => {
       if (prev.endDate === latestIso) return prev;
       return {
@@ -242,7 +249,7 @@ export default function App() {
         endDate: latestIso,
       };
     });
-  }, [parsedIssues]);
+  }, [issueDateBounds.maxIso]);
 
   const parsePayloadIntoState = useCallback(
     (
@@ -754,41 +761,59 @@ export default function App() {
     setActiveTab(tab);
   }, []);
 
-  const applyPresetRange = (preset: 'default' | 'thisMonth' | 'last30' | 'allSheet') => {
-    const today = new Date();
-    if (preset === 'default') {
+  const activeScrapLot = useMemo<'lot1' | 'lot2' | 'lot3' | 'lot4' | 'all' | 'custom'>(() => {
+    const min = issueDateBounds.minIso || report?.dateBounds.minIso || '';
+    const max = issueDateBounds.maxIso || report?.dateBounds.maxIso || '';
+    if (
+      settings.startDate === '2026-11-20' &&
+      (!max || !settings.endDate || settings.endDate === max)
+    ) {
+      return 'lot4';
+    }
+    if (settings.startDate === '2026-09-16' && settings.endDate === '2026-11-19') {
+      return 'lot3';
+    }
+    if (settings.startDate === '2026-07-01' && settings.endDate === '2026-09-15') {
+      return 'lot2';
+    }
+    if (settings.endDate === '2026-06-30' && (!min || settings.startDate === min)) {
+      return 'lot1';
+    }
+    if (min && max && settings.startDate === min && settings.endDate === max) {
+      return 'all';
+    }
+    return 'custom';
+  }, [settings.startDate, settings.endDate, issueDateBounds, report?.dateBounds]);
+
+  const applyPresetRange = (preset: 'lot1' | 'lot2' | 'lot3' | 'lot4' | 'allSheet') => {
+    const min = issueDateBounds.minIso || report?.dateBounds.minIso || '2026-01-01';
+    const max = issueDateBounds.maxIso || report?.dateBounds.maxIso || toIsoDate(new Date());
+    if (preset === 'lot1') {
+      autoFollowEndDateRef.current = false;
+      setSettings((prev) => ({ ...prev, startDate: min, endDate: '2026-06-30' }));
+      return;
+    }
+    if (preset === 'lot2') {
+      autoFollowEndDateRef.current = false;
+      setSettings((prev) => ({ ...prev, startDate: '2026-07-01', endDate: '2026-09-15' }));
+      return;
+    }
+    if (preset === 'lot3') {
       autoFollowEndDateRef.current = false;
       setSettings((prev) => ({ ...prev, startDate: '2026-09-16', endDate: '2026-11-19' }));
       return;
     }
-    if (preset === 'thisMonth') {
-      autoFollowEndDateRef.current = false;
-      const first = new Date(today.getFullYear(), today.getMonth(), 1);
-      const last = new Date(today.getFullYear(), today.getMonth() + 1, 0);
-      setSettings((prev) => ({
-        ...prev,
-        startDate: toIsoDate(first),
-        endDate: toIsoDate(last),
-      }));
+    if (preset === 'lot4') {
+      autoFollowEndDateRef.current = true;
+      setSettings((prev) => ({ ...prev, startDate: '2026-11-20', endDate: max }));
       return;
     }
-    if (preset === 'last30') {
-      autoFollowEndDateRef.current = false;
-      const start = new Date(today);
-      start.setDate(start.getDate() - 29);
-      setSettings((prev) => ({
-        ...prev,
-        startDate: toIsoDate(start),
-        endDate: toIsoDate(today),
-      }));
-      return;
-    }
-    if (preset === 'allSheet' && report?.dateBounds.minIso && report?.dateBounds.maxIso) {
+    if (preset === 'allSheet') {
       autoFollowEndDateRef.current = true;
       setSettings((prev) => ({
         ...prev,
-        startDate: report.dateBounds.minIso!,
-        endDate: report.dateBounds.maxIso!,
+        startDate: min,
+        endDate: max,
       }));
     }
   };
@@ -927,13 +952,30 @@ export default function App() {
             <section className="no-print bg-white border border-slate-200 rounded-xl p-4 sm:px-5 sm:py-4">
               <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
                 <div className="space-y-2">
-                  <div className="flex items-center gap-2 text-xs text-slate-500">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                     <Calendar className="w-3.5 h-3.5 text-[#1e40af]" aria-hidden="true" />
                     <span className="font-medium text-slate-700">Report Duration</span>
                     <span aria-hidden="true">·</span>
                     <span className="font-mono tabular-nums">
                       {formatDisplayDate(settings.startDate)} to {formatDisplayDate(settings.endDate)}
                     </span>
+                    {activeScrapLot === 'lot4' && (
+                      <span className="px-2 py-0.5 text-[11px] font-medium rounded border border-amber-200 bg-amber-50 text-amber-800">
+                        4th Lot · Pending
+                      </span>
+                    )}
+                    {(activeScrapLot === 'lot1' ||
+                      activeScrapLot === 'lot2' ||
+                      activeScrapLot === 'lot3') && (
+                      <span className="px-2 py-0.5 text-[11px] font-medium rounded border border-emerald-200 bg-emerald-50 text-emerald-800">
+                        {activeScrapLot === 'lot1'
+                          ? '1st Lot'
+                          : activeScrapLot === 'lot2'
+                            ? '2nd Lot'
+                            : '3rd Lot'}{' '}
+                        · Sent
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
@@ -969,32 +1011,59 @@ export default function App() {
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => applyPresetRange('default')}
-                    className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    onClick={() => applyPresetRange('lot1')}
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      activeScrapLot === 'lot1'
+                        ? 'bg-[#1e40af] text-white border-[#1e40af]'
+                        : 'text-slate-700 bg-slate-100 border-transparent hover:bg-slate-200'
+                    }`}
                   >
-                    16/09–19/11/26
+                    1st Lot · to 30 Jun
                   </button>
                   <button
                     type="button"
-                    onClick={() => applyPresetRange('thisMonth')}
-                    className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    onClick={() => applyPresetRange('lot2')}
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      activeScrapLot === 'lot2'
+                        ? 'bg-[#1e40af] text-white border-[#1e40af]'
+                        : 'text-slate-700 bg-slate-100 border-transparent hover:bg-slate-200'
+                    }`}
                   >
-                    This Month
+                    2nd Lot · 1 Jul–15 Sep
                   </button>
                   <button
                     type="button"
-                    onClick={() => applyPresetRange('last30')}
-                    className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    onClick={() => applyPresetRange('lot3')}
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      activeScrapLot === 'lot3'
+                        ? 'bg-[#1e40af] text-white border-[#1e40af]'
+                        : 'text-slate-700 bg-slate-100 border-transparent hover:bg-slate-200'
+                    }`}
                   >
-                    Last 30 Days
+                    3rd Lot · 16 Sep–19 Nov
                   </button>
-                  {report?.dateBounds.minIso && report?.dateBounds.maxIso && (
+                  <button
+                    type="button"
+                    onClick={() => applyPresetRange('lot4')}
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      activeScrapLot === 'lot4'
+                        ? 'bg-[#1e40af] text-white border-[#1e40af]'
+                        : 'text-amber-900 bg-amber-50 border-amber-200 hover:bg-amber-100'
+                    }`}
+                  >
+                    4th Lot · Pending
+                  </button>
+                  {issueDateBounds.minIso && issueDateBounds.maxIso && (
                     <button
                       type="button"
                       onClick={() => applyPresetRange('allSheet')}
-                      className="px-2.5 py-1.5 text-xs font-medium text-[#1e40af] bg-blue-50 hover:bg-blue-100 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      className={`px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        activeScrapLot === 'all'
+                          ? 'bg-[#1e40af] text-white border-[#1e40af]'
+                          : 'text-[#1e40af] bg-blue-50 border-blue-200 hover:bg-blue-100'
+                      }`}
                     >
-                      All Sheet Dates
+                      All Dates
                     </button>
                   )}
                 </div>

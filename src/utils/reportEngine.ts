@@ -60,8 +60,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   grvReceiptTab: '',
   workshopName: 'PTS Panchagrah',
   multiplyOilByPackSize: true,
-  startDate: '2026-09-16',
-  endDate: '2026-11-19',
+  startDate: '2026-11-20',
+  endDate: '',
 };
 
 export function loadSettings(): AppSettings {
@@ -69,9 +69,15 @@ export function loadSettings(): AppSettings {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<AppSettings>;
+      const isOldDefaultLot3 =
+        parsed.startDate === '2026-09-16' &&
+        (!parsed.endDate || parsed.endDate === '2026-11-19' || parsed.endDate >= '2026-11-20');
       return {
         ...DEFAULT_SETTINGS,
         ...parsed,
+        startDate: isOldDefaultLot3
+          ? '2026-11-20'
+          : parsed.startDate || DEFAULT_SETTINGS.startDate,
       };
     }
 
