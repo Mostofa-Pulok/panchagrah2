@@ -695,4 +695,43 @@
   }
 }
 
+/* Dedicated A4 Portrait print styling for GRV Receipt sheets */
+@page grv-portrait {
+  size: A4 portrait;
+  margin: 10mm 10mm;
+}
 
+.grv-print-table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.grv-print-table th,
+.grv-print-table td {
+  border: 1px solid #1e293b;
+}
+
+@media print {
+  .grv-print-sheet {
+    page: grv-portrait;
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .grv-print-block {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .grv-print-table th,
+  .grv-print-table td {
+    border: 1px solid #000000 !important;
+    color: #000000 !important;
+    background: #ffffff !important;
+  }
+}

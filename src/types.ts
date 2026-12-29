@@ -198,6 +198,7 @@ export interface AppSettings {
   currentStockTab: string;
   fleetCustomerTab?: string;
   revenueReportTab?: string;
+  grvReceiptTab?: string;
   workshopName: string;
   multiplyOilByPackSize: boolean;
   startDate: string; // YYYY-MM-DD

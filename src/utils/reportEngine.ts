@@ -57,6 +57,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   currentStockTab: '',
   fleetCustomerTab: '',
   revenueReportTab: '',
+  grvReceiptTab: '',
   workshopName: 'PTS Panchagrah',
   multiplyOilByPackSize: true,
   startDate: '2026-09-16',
@@ -644,12 +645,17 @@ export function parseOpenJobCardTab(rows: string[][], tabName: string): ParsedOp
     const rawChassisNo = (chassisNoIdx !== -1 ? (r[chassisNoIdx] ?? '') : (r[9] ?? '')).trim();
     const vehRegNo = resolveDisplayVehicleReg(rawVehRegNo, rawChassisNo);
 
+    const rawServiceType = (serviceTypeIdx !== -1 ? (r[serviceTypeIdx] ?? '') : (r[2] ?? '')).trim();
+    const rawBillStatus = (billStatusIdx !== -1 ? (r[billStatusIdx] ?? '') : (r[12] ?? '')).trim();
+    const rawLabour = labourAmtIdx !== -1 ? (r[labourAmtIdx] ?? '') : (r[13] ?? '');
+    const rawSpare = spareAmtIdx !== -1 ? (r[spareAmtIdx] ?? '') : (r[14] ?? '');
+
     const entry: JobCardLookupEntry = {
       sl: slIdx !== -1 ? (r[slIdx] ?? '').trim() : String(i + 1),
       jobCardNo,
       normalizedJobCard,
       compactJobCard,
-      serviceType: serviceTypeIdx !== -1 ? (r[serviceTypeIdx] ?? '').trim() : '',
+      serviceType: rawServiceType,
       jobDate: rawJobDate,
       isoDate: parsedDate ? toIsoDate(parsedDate) : null,
       customerName: customerIdx !== -1 ? (r[customerIdx] ?? '').trim() : '',
@@ -661,9 +667,9 @@ export function parseOpenJobCardTab(rows: string[][], tabName: string): ParsedOp
       chassisNo: rawChassisNo,
       floorGroup: floorGroupIdx !== -1 ? (r[floorGroupIdx] ?? '').trim() : '',
       closeStatus: closeStatusIdx !== -1 ? (r[closeStatusIdx] ?? '').trim() : '',
-      billStatus: billStatusIdx !== -1 ? (r[billStatusIdx] ?? '').trim() : '',
-      labourAmt: labourAmtIdx !== -1 ? parseNumber(r[labourAmtIdx] ?? '') : 0,
-      spareAmt: spareAmtIdx !== -1 ? parseNumber(r[spareAmtIdx] ?? '') : 0,
+      billStatus: rawBillStatus,
+      labourAmt: parseNumber(rawLabour),
+      spareAmt: parseNumber(rawSpare),
     };
 
     entries.push(entry);

@@ -66,7 +66,11 @@ import {
   type ParsedFleetCustomers,
 } from './utils/fleetEngine';
 import {
+  buildGoodwillReport,
   extractModelGroupMappings,
+  formatGoodwillPeriodLabel,
+  getMonthDateBounds,
+  loadGoodwillAdjustments,
   parseRevenueReportTab,
   type GoodwillModelGroupEntry,
   type ParsedRevenueReport,
@@ -75,6 +79,10 @@ import {
   buildServicingDataset,
   type ServicingModelKit,
 } from './utils/servicingEngine';
+import {
+  parseGrvReceiptTab,
+  type ParsedGrvReceipt,
+} from './utils/grvEngine';
 import { FloatingChatWidget } from './components/FloatingChatWidget';
 import { SignedOutScreen } from './components/SignedOutScreen';
 import { DeclarationTable } from './components/DeclarationTable';
@@ -84,16 +92,29 @@ import { JobCardsView } from './components/JobCardsView';
 import { ItemCatalogView } from './components/ItemCatalogView';
 import { SheetSetupPanel } from './components/SheetSetupPanel';
 import { InventoryDashboard } from './components/InventoryDashboard';
+import { GrvDashboard } from './components/GrvDashboard';
 import { VehicleInfoDashboard } from './components/VehicleInfoDashboard';
 import { ServicingDashboard } from './components/ServicingDashboard';
 import { SalesGoodwillView } from './components/SalesGoodwillView';
 import { SpeedometerBootLoader } from './components/SpeedometerBootLoader';
 import { HeaderExcavatorDiorama } from './components/HeaderExcavatorDiorama';
+import { HomeDashboard, type HomeNavTarget } from './components/HomeDashboard';
+
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function formatShortMonth(yyyyMm: string): string {
+  const m = yyyyMm.match(/^(\d{4})-(\d{2})$/);
+  if (!m) return yyyyMm;
+  const idx = Number.parseInt(m[2], 10) - 1;
+  return `${SHORT_MONTHS[idx] ?? m[2]} ${m[1]}`;
+}
 
 type ActiveTab =
+  | 'home'
   | 'dashboard'
   | 'salesgoodwill'
   | 'inventory'
+  | 'grv'
   | 'vehicles'
   | 'servicing'
   | 'records'
@@ -102,9 +123,11 @@ type ActiveTab =
   | 'setup';
 
 const NAV_ITEMS: { id: ActiveTab; label: string }[] = [
+  { id: 'home', label: 'Home' },
   { id: 'dashboard', label: 'Scrap Count' },
   { id: 'salesgoodwill', label: 'Sales GoodWill' },
   { id: 'inventory', label: 'Inventory' },
+  { id: 'grv', label: 'GRV' },
   { id: 'vehicles', label: 'Vehicle Info' },
   { id: 'servicing', label: 'Servicing' },
 ];
@@ -132,7 +155,12 @@ export default function App() {
   const [inventorySettings, setInventorySettings] = useState<InventorySettings>(() =>
     loadInventorySettings()
   );
-  const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('home');
+  const [vehicleRequestedSubView, setVehicleRequestedSubView] = useState<{
+    view: 'vehicles' | 'jobcards' | 'fleet' | 'analytics';
+    nonce: number;
+  } | null>(null);
+  const autoFollowEndDateRef = useRef(true);
 
   // Direct Google Sheets (Apps Script) payload & loading state
   const [isInitializing, setIsInitializing] = useState(true);
@@ -157,6 +185,7 @@ export default function App() {
   const [parsedCurrentStock, setParsedCurrentStock] = useState<ParsedCurrentStock | null>(null);
   const [parsedFleet, setParsedFleet] = useState<ParsedFleetCustomers | null>(null);
   const [parsedRevenue, setParsedRevenue] = useState<ParsedRevenueReport | null>(null);
+  const [parsedGrv, setParsedGrv] = useState<ParsedGrvReceipt | null>(null);
   const [modelGroups, setModelGroups] = useState<GoodwillModelGroupEntry[]>([]);
 
   // Local Servicing Kits & drafts (no Firestore)
@@ -195,6 +224,26 @@ export default function App() {
     saveLocalServicingDrafts(localServicingDrafts);
   }, [localServicingDrafts]);
 
+  // Automatically keep Scrap Count's end date synced to the latest date in the Issue Report sheet
+  useEffect(() => {
+    if (!parsedIssues || !autoFollowEndDateRef.current) return;
+    let latestIso = '';
+    for (const row of parsedIssues.rawRows) {
+      if (row.isoDate && row.isoDate > latestIso) {
+        latestIso = row.isoDate;
+      }
+    }
+    if (!latestIso) return;
+    setSettings((prev) => {
+      if (prev.endDate === latestIso) return prev;
+      return {
+        ...prev,
+        startDate: prev.startDate && prev.startDate <= latestIso ? prev.startDate : latestIso,
+        endDate: latestIso,
+      };
+    });
+  }, [parsedIssues]);
+
   const parsePayloadIntoState = useCallback(
     (
       payload: DirectSheetPayload,
@@ -218,6 +267,7 @@ export default function App() {
       const currentStockTab = resolveTab(preferred?.currentStockTab, detected.currentStockTab);
       const fleetCustomerTab = resolveTab(preferred?.fleetCustomerTab, detected.fleetCustomerTab);
       const revenueReportTab = resolveTab(preferred?.revenueReportTab, detected.revenueReportTab);
+      const grvReceiptTab = resolveTab(preferred?.grvReceiptTab, detected.grvReceiptTab);
 
       const issueRows = issueTab ? payload.tabs[issueTab] ?? [] : [];
       const itemRows = itemTab ? payload.tabs[itemTab] ?? [] : [];
@@ -226,6 +276,7 @@ export default function App() {
       const currentStockRows = currentStockTab ? payload.tabs[currentStockTab] ?? null : null;
       const fleetRows = fleetCustomerTab ? payload.tabs[fleetCustomerTab] ?? null : null;
       const revenueRows = revenueReportTab ? payload.tabs[revenueReportTab] ?? null : null;
+      const grvRows = grvReceiptTab ? payload.tabs[grvReceiptTab] ?? null : null;
 
       const nextParsedIssues = issueTab ? parseIssueReportTab(issueRows, issueTab) : null;
       const nextParsedItems = itemTab ? parseItemListTab(itemRows, itemTab) : null;
@@ -249,6 +300,10 @@ export default function App() {
         revenueRows && revenueReportTab
           ? parseRevenueReportTab(revenueRows, revenueReportTab)
           : null;
+      const nextParsedGrv =
+        grvRows && grvReceiptTab
+          ? parseGrvReceiptTab(grvRows, grvReceiptTab)
+          : null;
 
       setMetadata(payload.metadata);
       setParsedIssues(nextParsedIssues);
@@ -258,6 +313,7 @@ export default function App() {
       setParsedCurrentStock(nextParsedCurrentStock);
       setParsedFleet(nextParsedFleet);
       setParsedRevenue(nextParsedRevenue);
+      setParsedGrv(nextParsedGrv);
       setModelGroups(extractModelGroupMappings(nextParsedAceMapping));
       setLastSyncedAt(payload.fetchedAt ? new Date(payload.fetchedAt) : new Date());
 
@@ -273,6 +329,7 @@ export default function App() {
         currentStockTab,
         fleetCustomerTab,
         revenueReportTab,
+        grvReceiptTab,
       }));
     },
     []
@@ -451,7 +508,7 @@ export default function App() {
     setSettings((prev) => ({ ...prev, appsScriptUrl: apiUrl }));
     const ok = await loadFromAppsScript(apiUrl, undefined, { showSuccessNotice: true });
     if (ok) {
-      setActiveTab('dashboard');
+      setActiveTab('home');
     }
   };
 
@@ -491,6 +548,7 @@ export default function App() {
     setParsedCurrentStock(null);
     setParsedFleet(null);
     setParsedRevenue(null);
+    setParsedGrv(null);
     setModelGroups([]);
     setLastSyncedAt(null);
     setSheetError(null);
@@ -513,6 +571,7 @@ export default function App() {
       currentStockTab: '',
       fleetCustomerTab: '',
       revenueReportTab: '',
+      grvReceiptTab: '',
     }));
     setActiveTab('setup');
   };
@@ -563,10 +622,56 @@ export default function App() {
     );
   }, [parsedCurrentStock, parsedIssues, parsedOpenJobCards, inventorySettings]);
 
+  const homeFpInventoryReport = useMemo(() => {
+    if (!parsedCurrentStock && !parsedIssues) return null;
+    if (inventorySettings.purchaseType === 'FP') return inventoryReport;
+    return computeInventoryReport(parsedCurrentStock, parsedIssues, parsedOpenJobCards, {
+      ...inventorySettings,
+      purchaseType: 'FP',
+    });
+  }, [parsedCurrentStock, parsedIssues, parsedOpenJobCards, inventorySettings, inventoryReport]);
+
   const vehicleReport = useMemo(() => {
     if (!parsedOpenJobCards) return null;
     return computeVehicleReport(parsedOpenJobCards, parsedIssues, parsedCurrentStock);
   }, [parsedOpenJobCards, parsedIssues, parsedCurrentStock]);
+
+  const fleetReport = useMemo(
+    () => buildFleetReport(parsedFleet, vehicleReport),
+    [parsedFleet, vehicleReport]
+  );
+
+  const homeGoodwill = useMemo(() => {
+    if (!parsedRevenue || parsedRevenue.entries.length === 0) {
+      return { report: null, periodLabel: '', periodShort: '' };
+    }
+    const maxIso = parsedRevenue.maxIsoDate ?? '';
+    const latestMonth = maxIso.length >= 7 ? maxIso.slice(0, 7) : '';
+    const bounds = latestMonth
+      ? getMonthDateBounds(latestMonth)
+      : {
+          startDate: parsedRevenue.minIsoDate ?? '',
+          endDate: parsedRevenue.maxIsoDate ?? '',
+        };
+    const gw = buildGoodwillReport({
+      parsedRevenue,
+      openJobCards: parsedOpenJobCards,
+      aceMapping: parsedAceMapping,
+      storedModelGroups: modelGroups,
+      startDate: bounds.startDate,
+      endDate: bounds.endDate,
+      adjustments: loadGoodwillAdjustments(),
+    });
+    const periodLabel = latestMonth
+      ? formatGoodwillPeriodLabel('month', latestMonth, bounds.startDate, bounds.endDate)
+      : formatGoodwillPeriodLabel('range', '', bounds.startDate, bounds.endDate);
+    const periodShort = latestMonth
+      ? formatShortMonth(latestMonth)
+      : bounds.startDate && bounds.endDate
+        ? `${formatDisplayDate(bounds.startDate)} – ${formatDisplayDate(bounds.endDate)}`
+        : '';
+    return { report: gw, periodLabel, periodShort };
+  }, [parsedRevenue, parsedOpenJobCards, parsedAceMapping, modelGroups]);
 
   const servicingDataset = useMemo(
     () =>
@@ -640,13 +745,24 @@ export default function App() {
     triggerCsvDownload(filename, csv);
   };
 
+  const handleHomeNavigate = useCallback((tab: HomeNavTarget) => {
+    if (tab === 'fleet') {
+      setVehicleRequestedSubView({ view: 'fleet', nonce: Date.now() });
+      setActiveTab('vehicles');
+      return;
+    }
+    setActiveTab(tab);
+  }, []);
+
   const applyPresetRange = (preset: 'default' | 'thisMonth' | 'last30' | 'allSheet') => {
     const today = new Date();
     if (preset === 'default') {
+      autoFollowEndDateRef.current = false;
       setSettings((prev) => ({ ...prev, startDate: '2026-09-16', endDate: '2026-11-19' }));
       return;
     }
     if (preset === 'thisMonth') {
+      autoFollowEndDateRef.current = false;
       const first = new Date(today.getFullYear(), today.getMonth(), 1);
       const last = new Date(today.getFullYear(), today.getMonth() + 1, 0);
       setSettings((prev) => ({
@@ -657,6 +773,7 @@ export default function App() {
       return;
     }
     if (preset === 'last30') {
+      autoFollowEndDateRef.current = false;
       const start = new Date(today);
       start.setDate(start.getDate() - 29);
       setSettings((prev) => ({
@@ -667,6 +784,7 @@ export default function App() {
       return;
     }
     if (preset === 'allSheet' && report?.dateBounds.minIso && report?.dateBounds.maxIso) {
+      autoFollowEndDateRef.current = true;
       setSettings((prev) => ({
         ...prev,
         startDate: report.dateBounds.minIso!,
@@ -676,7 +794,7 @@ export default function App() {
   };
 
   const hasAnyData = Boolean(
-    parsedIssues || parsedItems || parsedCurrentStock || parsedOpenJobCards || parsedRevenue
+    parsedIssues || parsedItems || parsedCurrentStock || parsedOpenJobCards || parsedRevenue || parsedGrv
   );
   const isBootReady = !isInitializing && (!settings.appsScriptUrl || hasAnyData || !isLoadingSheet);
   const hasSheetData = Boolean(report && parsedItems && parsedIssues);
@@ -700,7 +818,7 @@ export default function App() {
           href="#top"
           onClick={(e) => {
             e.preventDefault();
-            setActiveTab('dashboard');
+            setActiveTab('home');
           }}
           className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
         >
@@ -800,9 +918,11 @@ export default function App() {
         )}
 
         {/* Global Date Range Picker Bar (Scrap Count views only) */}
-        {activeTab !== 'setup' &&
+        {activeTab !== 'home' &&
+          activeTab !== 'setup' &&
           activeTab !== 'salesgoodwill' &&
           activeTab !== 'inventory' &&
+          activeTab !== 'grv' &&
           activeTab !== 'vehicles' && (
             <section className="no-print bg-white border border-slate-200 rounded-xl p-4 sm:px-5 sm:py-4">
               <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
@@ -836,9 +956,10 @@ export default function App() {
                         type="date"
                         value={settings.endDate}
                         min={settings.startDate || undefined}
-                        onChange={(e) =>
-                          setSettings((prev) => ({ ...prev, endDate: e.target.value }))
-                        }
+                        onChange={(e) => {
+                          autoFollowEndDateRef.current = false;
+                          setSettings((prev) => ({ ...prev, endDate: e.target.value }));
+                        }}
                         className="h-10 px-3 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af] w-full sm:w-auto"
                       />
                     </label>
@@ -898,6 +1019,25 @@ export default function App() {
           </div>
         )}
 
+        {/* Home Overview Command Center */}
+        {activeTab === 'home' && (
+          <HomeDashboard
+            workshopName={settings.workshopName}
+            startDate={settings.startDate}
+            endDate={settings.endDate}
+            scrapReport={report}
+            fpInventoryReport={homeFpInventoryReport}
+            parsedOpenJobCards={parsedOpenJobCards}
+            vehicleReport={vehicleReport}
+            fleetReport={fleetReport}
+            goodwillReport={homeGoodwill.report}
+            goodwillPeriodShort={homeGoodwill.periodShort}
+            servicingDataset={servicingDataset}
+            savedServicingKits={savedServicingKits}
+            onNavigate={handleHomeNavigate}
+          />
+        )}
+
         {/* Sheet Setup View */}
         {activeTab === 'setup' && (
           <SheetSetupPanel
@@ -909,6 +1049,7 @@ export default function App() {
             aceMappingHeaderStatus={parsedAceMapping?.headerStatus ?? null}
             currentStockHeaderStatus={parsedCurrentStock?.headerStatus ?? null}
             revenueHeaderStatus={parsedRevenue?.headerStatus ?? null}
+            grvHeaderStatus={parsedGrv?.headerStatus ?? null}
             currentStockMeta={
               parsedCurrentStock
                 ? {
@@ -942,11 +1083,23 @@ export default function App() {
           />
         )}
 
+        {/* GRV Receipt View */}
+        {activeTab === 'grv' && (
+          <GrvDashboard
+            workshopName={settings.workshopName}
+            parsedGrv={parsedGrv}
+            parsedCurrentStock={parsedCurrentStock}
+            parsedIssues={parsedIssues}
+            isLoading={isLoadingSheet}
+            onOpenSetup={() => setActiveTab('setup')}
+          />
+        )}
+
         {/* Vehicle Info View */}
         {activeTab === 'vehicles' && (
           <VehicleInfoDashboard
             report={vehicleReport}
-            fleetReport={buildFleetReport(parsedFleet, vehicleReport)}
+            fleetReport={fleetReport}
             isLoadingFleet={isLoadingSheet}
             fleetUpdatedAt={parsedFleet ? lastSyncedAt : null}
             isSignedIn={true}
@@ -955,6 +1108,7 @@ export default function App() {
             onSignIn={() => setActiveTab('setup')}
             onOpenSetup={() => setActiveTab('setup')}
             lastUpdatedAt={lastSyncedAt}
+            requestedSubView={vehicleRequestedSubView}
           />
         )}
 
@@ -994,9 +1148,11 @@ export default function App() {
         )}
 
         {/* Empty state when URL is configured but no data loaded yet */}
-        {activeTab !== 'setup' &&
+        {activeTab !== 'home' &&
+          activeTab !== 'setup' &&
           activeTab !== 'salesgoodwill' &&
           activeTab !== 'inventory' &&
+          activeTab !== 'grv' &&
           activeTab !== 'vehicles' &&
           activeTab !== 'servicing' &&
           !hasSheetData &&
@@ -1018,8 +1174,10 @@ export default function App() {
           )}
 
         {/* Loading Skeleton */}
-        {activeTab !== 'setup' &&
+        {activeTab !== 'home' &&
+          activeTab !== 'setup' &&
           activeTab !== 'salesgoodwill' &&
+          activeTab !== 'grv' &&
           activeTab !== 'vehicles' &&
           activeTab !== 'servicing' &&
           isLoadingSheet &&

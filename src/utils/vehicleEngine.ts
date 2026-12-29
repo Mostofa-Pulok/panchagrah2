@@ -253,10 +253,30 @@ export function isClosedJobStatus(raw: string): boolean {
 export function isBilledJobStatus(raw: string): boolean {
   const s = raw.trim().toLowerCase();
   if (!s) return false;
-  if (s.includes('unbill') || s.includes('not bill') || s.includes('pending') || s.includes('no')) {
+  if (
+    s.includes('unbill') ||
+    s.includes('not bill') ||
+    s.includes('not complete') ||
+    s.includes('incomplete') ||
+    s.includes('pending') ||
+    s.includes('open') ||
+    s === 'no' ||
+    s === 'n'
+  ) {
     return false;
   }
-  return s.includes('bill') || s.includes('invoic') || s.includes('paid') || s === 'yes' || s === 'b';
+  return (
+    s.includes('complete') ||
+    s.includes('done') ||
+    s.includes('close') ||
+    s.includes('bill') ||
+    s.includes('invoic') ||
+    s.includes('paid') ||
+    s === 'yes' ||
+    s === 'y' ||
+    s === 'b' ||
+    s === 'c'
+  );
 }
 
 function compactIdentityKey(raw: string): string {

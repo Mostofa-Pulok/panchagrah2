@@ -22,6 +22,7 @@ interface SheetSetupPanelProps {
   aceMappingHeaderStatus: HeaderMatchStatus | null;
   currentStockHeaderStatus: HeaderMatchStatus | null;
   revenueHeaderStatus?: HeaderMatchStatus | null;
+  grvHeaderStatus?: HeaderMatchStatus | null;
   currentStockMeta?: { stockUpdatedAt: string; warehouseUpdatedAt: string } | null;
   lookupDiagnostics: ComputedReport['lookupDiagnostics'] | null;
   isLoading: boolean;
@@ -41,6 +42,7 @@ export function SheetSetupPanel({
   aceMappingHeaderStatus,
   currentStockHeaderStatus,
   revenueHeaderStatus,
+  grvHeaderStatus,
   currentStockMeta,
   lookupDiagnostics,
   isLoading,
@@ -59,6 +61,7 @@ export function SheetSetupPanel({
   const [currentStockTab, setCurrentStockTab] = useState(settings.currentStockTab);
   const [fleetCustomerTab, setFleetCustomerTab] = useState(settings.fleetCustomerTab ?? '');
   const [revenueReportTab, setRevenueReportTab] = useState(settings.revenueReportTab ?? '');
+  const [grvReceiptTab, setGrvReceiptTab] = useState(settings.grvReceiptTab ?? '');
   const [localError, setLocalError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -74,6 +77,7 @@ export function SheetSetupPanel({
     setCurrentStockTab(settings.currentStockTab);
     setFleetCustomerTab(settings.fleetCustomerTab ?? '');
     setRevenueReportTab(settings.revenueReportTab ?? '');
+    setGrvReceiptTab(settings.grvReceiptTab ?? '');
   }, [settings]);
 
   const handleLoadSheet = async (e: React.FormEvent) => {
@@ -99,6 +103,7 @@ export function SheetSetupPanel({
       currentStockTab,
       fleetCustomerTab,
       revenueReportTab,
+      grvReceiptTab,
       workshopName: workshopName.trim() || 'PTS Panchagrah',
     });
   };
@@ -365,6 +370,33 @@ export function SheetSetupPanel({
                   id="revenue-report-tab-select"
                   value={revenueReportTab}
                   onChange={(e) => setRevenueReportTab(e.target.value)}
+                  className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
+                >
+                  <option value="">None (optional)</option>
+                  {metadata.sheetNames.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="grv-receipt-tab-select"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  GRV Receipt Tab (GRV)
+                  {grvHeaderStatus && (
+                    <span className="ml-1.5 font-mono text-[11px] font-normal text-slate-500">
+                      · {grvHeaderStatus.rowCount} rows
+                    </span>
+                  )}
+                </label>
+                <select
+                  id="grv-receipt-tab-select"
+                  value={grvReceiptTab}
+                  onChange={(e) => setGrvReceiptTab(e.target.value)}
                   className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
                 >
                   <option value="">None (optional)</option>

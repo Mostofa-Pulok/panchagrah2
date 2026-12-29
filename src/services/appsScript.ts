@@ -389,6 +389,7 @@ export function detectDefaultTabs(sheetNames: string[]): {
   currentStockTab: string;
   fleetCustomerTab: string;
   revenueReportTab: string;
+  grvReceiptTab: string;
 } {
   const findBest = (patterns: RegExp[]): string => {
     for (const pattern of patterns) {
@@ -483,6 +484,20 @@ export function detectDefaultTabs(sheetNames: string[]): {
     );
   });
 
+  if (revenueReportMatch) {
+    usedTabs.add(revenueReportMatch);
+  }
+
+  const grvReceiptMatch = sheetNames.find((name) => {
+    if (usedTabs.has(name)) return false;
+    const trimmed = name.trim();
+    return (
+      /^grv[_\s-]*receipt[_\s-]*data$/i.test(trimmed) ||
+      /grv.*receipt/i.test(trimmed) ||
+      /\bgrv\b/i.test(trimmed)
+    );
+  });
+
   return {
     issueReportTab,
     itemListTab,
@@ -491,6 +506,7 @@ export function detectDefaultTabs(sheetNames: string[]): {
     currentStockTab: resolvedCurrentStock,
     fleetCustomerTab: fleetCustomerMatch ?? '',
     revenueReportTab: revenueReportMatch ?? '',
+    grvReceiptTab: grvReceiptMatch ?? '',
   };
 }
 

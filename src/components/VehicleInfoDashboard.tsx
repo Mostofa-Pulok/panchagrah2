@@ -73,6 +73,7 @@ interface VehicleInfoDashboardProps {
   onSignIn: () => void;
   onOpenSetup?: () => void;
   lastUpdatedAt?: Date | null;
+  requestedSubView?: { view: SubView; nonce: number } | null;
 }
 
 function getCloseTone(isClosed: boolean, raw: string): string {
@@ -228,8 +229,15 @@ export function VehicleInfoDashboard({
   onSignIn,
   onOpenSetup,
   lastUpdatedAt,
+  requestedSubView,
 }: VehicleInfoDashboardProps) {
-  const [subView, setSubView] = useState<SubView>('vehicles');
+  const [subView, setSubView] = useState<SubView>(requestedSubView?.view ?? 'vehicles');
+
+  useEffect(() => {
+    if (requestedSubView) {
+      setSubView(requestedSubView.view);
+    }
+  }, [requestedSubView]);
   const [searchField, setSearchField] = useState<SearchField>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [modelFilter, setModelFilter] = useState('ALL');
