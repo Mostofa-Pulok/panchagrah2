@@ -103,12 +103,12 @@ export function GrvDashboard({
   isLoading,
   onOpenSetup,
 }: GrvDashboardProps) {
-  // Default strictly to ALL GRVs and ALL dates so every GRV is visible upon opening
+  // Default to ALL GRVs of the current month upon opening (user can switch to All Dates / other months / Custom Range)
   const [purchaseTypeFilter, setPurchaseTypeFilter] = useState<GrvPurchaseTypeFilter>('ALL');
   const [sourceTab, setSourceTab] = useState<SourceTab>('ALL');
   const [sourceNameFilter, setSourceNameFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  const [periodMode, setPeriodMode] = useState<GrvPeriodMode>('all');
+  const [periodMode, setPeriodMode] = useState<GrvPeriodMode>('month');
   const [selectedMonth, setSelectedMonth] = useState<string>(() => {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -137,12 +137,16 @@ export function GrvDashboard({
     return Array.from(set).sort((a, b) => b.localeCompare(a));
   }, [report.documents]);
 
-  // Snap the Month picker once to the latest month present in GRV data
+  // Snap the Month picker once to the current month (if available in sheet) or latest month present
   useEffect(() => {
     if (monthInitialized || availableMonths.length === 0) return;
-    const latest = availableMonths[0];
-    setSelectedMonth(latest);
-    const bounds = getMonthDateBounds(latest);
+    const now = new Date();
+    const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const initial = availableMonths.includes(currentMonthKey)
+      ? currentMonthKey
+      : availableMonths[0];
+    setSelectedMonth(initial);
+    const bounds = getMonthDateBounds(initial);
     setFromDate(bounds.startDate);
     setToDate(bounds.endDate);
     setMonthInitialized(true);
@@ -950,10 +954,6 @@ export function GrvDashboard({
                               Item Code
                             </th>
                             <th className="py-2 px-2.5 font-semibold">Description</th>
-                            <th className="py-2 px-2.5 font-semibold whitespace-nowrap">Location</th>
-                            <th className="py-2 px-2.5 font-semibold text-right whitespace-nowrap">
-                              Curr. Stk
-                            </th>
                             <th className="py-2 px-2.5 font-semibold text-right whitespace-nowrap">
                               QTY
                             </th>
@@ -965,6 +965,10 @@ export function GrvDashboard({
                             </th>
                             <th className="py-2 px-2.5 font-semibold text-right whitespace-nowrap">
                               Total
+                            </th>
+                            <th className="py-2 px-2.5 font-semibold whitespace-nowrap">Location</th>
+                            <th className="py-2 px-2.5 font-semibold text-right whitespace-nowrap">
+                              Curr. Stk
                             </th>
                           </tr>
                         </thead>
@@ -995,6 +999,18 @@ export function GrvDashboard({
                                     </span>
                                   )}
                                 </td>
+                                <td className="py-2 px-2.5 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                                  {formatQty(item.qty)}
+                                </td>
+                                <td className="py-2 px-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                                  {fmtUnit(item.salesPrice)}
+                                </td>
+                                <td className="py-2 px-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                                  {fmtUnit(item.purchasePrice)}
+                                </td>
+                                <td className="py-2 px-2.5 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                                  {fmtUnit(item.linePurchaseTotal)}
+                                </td>
                                 <td className="py-2 px-2.5 whitespace-nowrap">
                                   {item.location ? (
                                     <span className="inline-flex items-center gap-1 font-mono font-semibold text-[#1e40af]">
@@ -1020,25 +1036,13 @@ export function GrvDashboard({
                                     <span className="text-slate-400">N/A</span>
                                   )}
                                 </td>
-                                <td className="py-2 px-2.5 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
-                                  {formatQty(item.qty)}
-                                </td>
-                                <td className="py-2 px-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                                  {fmtUnit(item.salesPrice)}
-                                </td>
-                                <td className="py-2 px-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                                  {fmtUnit(item.purchasePrice)}
-                                </td>
-                                <td className="py-2 px-2.5 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
-                                  {fmtUnit(item.linePurchaseTotal)}
-                                </td>
                               </tr>
                             );
                           })}
                         </tbody>
                         <tfoot>
                           <tr className="bg-slate-50 border-t border-slate-200 font-semibold text-slate-900">
-                            <td colSpan={7} className="py-2 px-2.5 text-xs">
+                            <td colSpan={5} className="py-2 px-2.5 text-xs">
                               GRV Total:
                               {isFilteredSubset && doc.sheetTotalAmt !== null && (
                                 <span className="ml-2 font-normal text-slate-500 font-mono">
@@ -1059,6 +1063,7 @@ export function GrvDashboard({
                             <td className="py-2 px-2.5 text-right font-mono tabular-nums">
                               {fmtUnit(totals.purchase)}
                             </td>
+                            <td colSpan={2} className="py-2 px-2.5" />
                           </tr>
                         </tfoot>
                       </table>
@@ -1111,51 +1116,56 @@ export function GrvDashboard({
                       <th className="py-1 px-1 w-9 text-center">GRV</th>
                       <th className="py-1 px-1 text-left w-24">Item Code</th>
                       <th className="py-1 px-1 text-left">Description</th>
-                      <th className="py-1 px-1 text-left w-20">Location</th>
-                      <th className="py-1 px-1 text-right w-12">Stk</th>
-                      <th className="py-1 px-1 text-right w-11">QTY</th>
-                      <th className="py-1 px-1 text-right w-16">Sales</th>
-                      <th className="py-1 px-1 text-right w-16">Pur. Price</th>
-                      <th className="py-1 px-1 text-right w-18">Total</th>
+                      <th className="py-1 px-1 text-right whitespace-nowrap">QTY</th>
+                      <th className="py-1 px-1 text-right whitespace-nowrap">Sales</th>
+                      <th className="py-1 px-1 text-right whitespace-nowrap">Pur. Price</th>
+                      <th className="py-1 px-1 text-right whitespace-nowrap">Total</th>
+                      <th className="py-1 px-1.5 text-left whitespace-nowrap">Location</th>
+                      <th className="py-1 px-1 text-right whitespace-nowrap">Stk</th>
                     </tr>
                   </thead>
                   <tbody>
                     {doc.items.map((item) => (
                       <tr key={item.id}>
-                        <td className="py-1 px-1 text-center font-mono">{item.grvNo}</td>
-                        <td className="py-1 px-1 font-mono font-semibold">
+                        <td className="py-1 px-1 text-center font-mono whitespace-nowrap">
+                          {item.grvNo}
+                        </td>
+                        <td className="py-1 px-1 font-mono font-semibold whitespace-nowrap">
                           {item.itemCode || '—'}
                         </td>
                         <td className="py-1 px-1">{item.description || '—'}</td>
-                        <td className="py-1 px-1 font-mono font-semibold">
-                          {item.location || '—'}
-                        </td>
-                        <td className="py-1 px-1 text-right font-mono">
-                          {item.currentStock !== null ? formatQty(item.currentStock) : 'N/A'}
-                        </td>
-                        <td className="py-1 px-1 text-right font-mono font-semibold">
+                        <td className="py-1 px-1 text-right font-mono font-semibold whitespace-nowrap">
                           {formatQty(item.qty)}
                         </td>
-                        <td className="py-1 px-1 text-right font-mono">
+                        <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
                           {fmtUnit(item.salesPrice)}
                         </td>
-                        <td className="py-1 px-1 text-right font-mono">
+                        <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
                           {fmtUnit(item.purchasePrice)}
                         </td>
-                        <td className="py-1 px-1 text-right font-mono font-semibold">
+                        <td className="py-1 px-1 text-right font-mono font-semibold whitespace-nowrap">
                           {fmtUnit(item.linePurchaseTotal)}
+                        </td>
+                        <td className="py-1 px-1.5 font-mono font-semibold whitespace-nowrap">
+                          {item.location || '—'}
+                        </td>
+                        <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
+                          {item.currentStock !== null ? formatQty(item.currentStock) : 'N/A'}
                         </td>
                       </tr>
                     ))}
                     <tr className="font-bold">
-                      <td colSpan={5} className="py-1 px-1">
+                      <td colSpan={3} className="py-1 px-1">
                         GRV Total:
                       </td>
-                      <td className="py-1 px-1 text-right font-mono">{formatQty(totals.qty)}</td>
+                      <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
+                        {formatQty(totals.qty)}
+                      </td>
                       <td colSpan={2} className="py-1 px-1" />
-                      <td className="py-1 px-1 text-right font-mono">
+                      <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
                         {fmtUnit(totals.purchase)}
                       </td>
+                      <td colSpan={2} className="py-1 px-1" />
                     </tr>
                   </tbody>
                 </table>
