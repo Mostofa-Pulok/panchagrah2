@@ -100,6 +100,7 @@ import { SpeedometerBootLoader } from './components/SpeedometerBootLoader';
 import { HeaderExcavatorDiorama } from './components/HeaderExcavatorDiorama';
 import { HomeDashboard, type HomeNavTarget } from './components/HomeDashboard';
 import { ItemSearchDashboard } from './components/ItemSearchDashboard';
+import { useHorizontalTabSwipe } from './hooks/useMobileGestures';
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -159,6 +160,22 @@ export default function App() {
     loadInventorySettings()
   );
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
+  const mobileNavRef = useRef<HTMLElement | null>(null);
+  const activeNavIndex = NAV_ITEMS.findIndex((item) => item.id === activeTab);
+  const tabSwipeHandlers = useHorizontalTabSwipe(activeNavIndex, NAV_ITEMS.length, (nextIdx) => {
+    const next = NAV_ITEMS[nextIdx];
+    if (!next) return;
+    setActiveTab(next.id);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+
+  // Keep the active tab button visible inside the scrollable mobile navigation strip
+  useEffect(() => {
+    const navEl = mobileNavRef.current;
+    if (!navEl) return;
+    const activeBtn = navEl.querySelector<HTMLButtonElement>(`[data-tab-id="${activeTab}"]`);
+    activeBtn?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  }, [activeTab]);
   const [vehicleRequestedSubView, setVehicleRequestedSubView] = useState<{
     view: 'vehicles' | 'jobcards' | 'fleet' | 'analytics';
     nonce: number;
@@ -895,6 +912,7 @@ export default function App() {
 
       {/* Mobile navigation strip */}
       <nav
+        ref={mobileNavRef}
         aria-label="Mobile navigation"
         className="no-print md:hidden bg-white border-b border-slate-200 overflow-x-auto"
       >
@@ -904,6 +922,7 @@ export default function App() {
             return (
               <button
                 key={item.id}
+                data-tab-id={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
                 className={`px-3 py-3 text-xs font-medium border-b-2 whitespace-nowrap shrink-0 transition-colors ${
@@ -922,6 +941,7 @@ export default function App() {
       {/* Main Content */}
       <main
         id="top"
+        {...tabSwipeHandlers}
         className="flex-1 w-full max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-5"
       >
         {/* Sync Feedback */}

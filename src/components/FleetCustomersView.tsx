@@ -12,6 +12,7 @@ import {
   User,
   X,
 } from 'lucide-react';
+import { useDrawerBackAndSwipe } from '../hooks/useMobileGestures';
 import type {
   FleetCompanySummary,
   FleetReport,
@@ -100,6 +101,12 @@ export function FleetCustomersView({
   const setSelectedCompany = (company: FleetCompanySummary | null) => {
     setSelectedCompanyKey(company ? company.key : null);
   };
+  const { panelRef: fleetDrawerRef, swipeHandlers: fleetDrawerSwipeHandlers } =
+    useDrawerBackAndSwipe(
+      Boolean(selectedCompanyKey),
+      () => setSelectedCompanyKey(null),
+      'fleet-company-drawer'
+    );
 
   const filteredCompanies = useMemo(() => {
     if (!fleetReport) return [];
@@ -792,6 +799,8 @@ export function FleetCustomersView({
           onClick={() => setSelectedCompany(null)}
         >
           <div
+            ref={fleetDrawerRef}
+            {...fleetDrawerSwipeHandlers}
             className="w-full max-w-2xl bg-white h-full shadow-2xl flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >

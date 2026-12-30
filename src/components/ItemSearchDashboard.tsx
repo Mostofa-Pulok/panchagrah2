@@ -24,6 +24,7 @@ import {
   type ParsedIssueReport,
   type ParsedOpenJobCards,
 } from '../utils/reportEngine';
+import { useDrawerBackAndSwipe } from '../hooks/useMobileGestures';
 
 interface ItemSearchDashboardProps {
   parsedCurrentStock: ParsedCurrentStock | null;
@@ -170,6 +171,11 @@ export function ItemSearchDashboard({
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [selectedItem, setSelectedItem] = useState<CurrentStockEntry | null>(null);
   const [drawerModelFilter, setDrawerModelFilter] = useState<string>('ALL');
+  const { panelRef: drawerPanelRef, swipeHandlers: drawerSwipeHandlers } = useDrawerBackAndSwipe(
+    Boolean(selectedItem),
+    () => setSelectedItem(null),
+    'item-search-drawer'
+  );
 
   // Close drawer on Escape
   useEffect(() => {
@@ -1145,6 +1151,8 @@ export function ItemSearchDashboard({
           onClick={() => setSelectedItem(null)}
         >
           <div
+            ref={drawerPanelRef}
+            {...drawerSwipeHandlers}
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-2xl bg-[#f6f8fa] h-full overflow-y-auto shadow-2xl flex flex-col"
           >

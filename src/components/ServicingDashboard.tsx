@@ -13,6 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useDrawerBackAndSwipe } from '../hooks/useMobileGestures';
 import type { CurrentStockEntry } from '../types';
 import {
   autoFillSlotsFromProfile,
@@ -153,6 +154,8 @@ export function ServicingDashboard({
   const [saveNotice, setSaveNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [copiedQuote, setCopiedQuote] = useState(false);
   const [showPrintPreview, setShowPrintPreview] = useState(false);
+  useDrawerBackAndSwipe(showPrintPreview, () => setShowPrintPreview(false), 'servicing-preview');
+  useDrawerBackAndSwipe(Boolean(pickerSlotId), () => setPickerSlotId(null), 'servicing-picker');
   const [regDropdownOpen, setRegDropdownOpen] = useState(false);
   const [estimateDetails, setEstimateDetails] = useState<ServicingEstimateDetails>(() => ({
     vehRegNo: '',

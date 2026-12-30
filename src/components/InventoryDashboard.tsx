@@ -6,6 +6,7 @@ import {
   Search,
   X,
 } from 'lucide-react';
+import { useDrawerBackAndSwipe } from '../hooks/useMobileGestures';
 import type {
   AbcClass,
   FmsClass,
@@ -113,6 +114,11 @@ export function InventoryDashboard({
   const [selectedCat, setSelectedCat] = useState('ALL');
   const [sortBy, setSortBy] = useState<SortKey>('priority');
   const [selectedPart, setSelectedPart] = useState<InventoryPartAnalytics | null>(null);
+  const { panelRef: partDrawerRef, swipeHandlers: partDrawerSwipeHandlers } = useDrawerBackAndSwipe(
+    Boolean(selectedPart),
+    () => setSelectedPart(null),
+    'inventory-part-drawer'
+  );
   const [hoveredMonthKey, setHoveredMonthKey] = useState<string | null>(null);
 
   const segment = inventorySettings.priceSegment;
@@ -1622,6 +1628,8 @@ export function InventoryDashboard({
           onClick={() => setSelectedPart(null)}
         >
           <div
+            ref={partDrawerRef}
+            {...partDrawerSwipeHandlers}
             className="w-full max-w-md bg-white h-full overflow-y-auto p-5 sm:p-6 shadow-xl flex flex-col gap-5"
             onClick={(e) => e.stopPropagation()}
           >

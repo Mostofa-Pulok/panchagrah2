@@ -13,6 +13,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { useDrawerBackAndSwipe } from '../hooks/useMobileGestures';
 import type { InventoryPriceSegment } from '../types';
 import type {
   FacetItem,
@@ -252,6 +253,15 @@ export function VehicleInfoDashboard({
   // Slide-over drawer state
   const [selectedVehicleKey, setSelectedVehicleKey] = useState<string | null>(null);
   const [selectedJobCardId, setSelectedJobCardId] = useState<string | null>(null);
+  const { panelRef: detailDrawerRef, swipeHandlers: detailDrawerSwipeHandlers } =
+    useDrawerBackAndSwipe(
+      Boolean(selectedVehicleKey || selectedJobCardId),
+      () => {
+        setSelectedVehicleKey(null);
+        setSelectedJobCardId(null);
+      },
+      'vehicle-detail-drawer'
+    );
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('history');
   const [expandedJcIds, setExpandedJcIds] = useState<Set<string>>(new Set());
   const [priceSegment, setPriceSegment] = useState<InventoryPriceSegment>('pts');
@@ -1253,6 +1263,8 @@ export function VehicleInfoDashboard({
           }}
         >
           <div
+            ref={detailDrawerRef}
+            {...detailDrawerSwipeHandlers}
             className="w-full max-w-2xl bg-white h-full shadow-2xl flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
