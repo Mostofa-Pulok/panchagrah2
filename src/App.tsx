@@ -99,6 +99,7 @@ import { SalesGoodwillView } from './components/SalesGoodwillView';
 import { SpeedometerBootLoader } from './components/SpeedometerBootLoader';
 import { HeaderExcavatorDiorama } from './components/HeaderExcavatorDiorama';
 import { HomeDashboard, type HomeNavTarget } from './components/HomeDashboard';
+import { ItemSearchDashboard } from './components/ItemSearchDashboard';
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -111,6 +112,7 @@ function formatShortMonth(yyyyMm: string): string {
 
 type ActiveTab =
   | 'home'
+  | 'itemsearch'
   | 'dashboard'
   | 'salesgoodwill'
   | 'inventory'
@@ -124,6 +126,7 @@ type ActiveTab =
 
 const NAV_ITEMS: { id: ActiveTab; label: string }[] = [
   { id: 'home', label: 'Home' },
+  { id: 'itemsearch', label: 'Item Search' },
   { id: 'dashboard', label: 'Scrap Count' },
   { id: 'salesgoodwill', label: 'Sales GoodWill' },
   { id: 'inventory', label: 'Inventory' },
@@ -847,7 +850,7 @@ export default function App() {
           }}
           className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
         >
-          PTS-A Panchagrah2
+          PTS Panchagrah
         </a>
 
         <div className="hidden md:flex flex-1 items-center justify-center gap-2 lg:gap-3 min-w-0">
@@ -944,11 +947,13 @@ export default function App() {
 
         {/* Global Date Range Picker Bar (Scrap Count views only) */}
         {activeTab !== 'home' &&
+          activeTab !== 'itemsearch' &&
           activeTab !== 'setup' &&
           activeTab !== 'salesgoodwill' &&
           activeTab !== 'inventory' &&
           activeTab !== 'grv' &&
-          activeTab !== 'vehicles' && (
+          activeTab !== 'vehicles' &&
+          activeTab !== 'servicing' && (
             <section className="no-print bg-white border border-slate-200 rounded-xl p-4 sm:px-5 sm:py-4">
               <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
                 <div className="space-y-2">
@@ -1107,6 +1112,17 @@ export default function App() {
           />
         )}
 
+        {/* Smart Item Search View */}
+        {activeTab === 'itemsearch' && (
+          <ItemSearchDashboard
+            parsedCurrentStock={parsedCurrentStock}
+            parsedIssues={parsedIssues}
+            parsedOpenJobCards={parsedOpenJobCards}
+            isLoading={isLoadingSheet}
+            onOpenSetup={() => setActiveTab('setup')}
+          />
+        )}
+
         {/* Sheet Setup View */}
         {activeTab === 'setup' && (
           <SheetSetupPanel
@@ -1218,6 +1234,7 @@ export default function App() {
 
         {/* Empty state when URL is configured but no data loaded yet */}
         {activeTab !== 'home' &&
+          activeTab !== 'itemsearch' &&
           activeTab !== 'setup' &&
           activeTab !== 'salesgoodwill' &&
           activeTab !== 'inventory' &&
@@ -1244,6 +1261,7 @@ export default function App() {
 
         {/* Loading Skeleton */}
         {activeTab !== 'home' &&
+          activeTab !== 'itemsearch' &&
           activeTab !== 'setup' &&
           activeTab !== 'salesgoodwill' &&
           activeTab !== 'grv' &&
