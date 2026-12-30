@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ClipboardList,
   FileSpreadsheet,
+  Gauge,
   Package,
   Truck,
   Wrench,
@@ -17,11 +18,13 @@ import type { GoodwillReport } from '../utils/goodwillEngine';
 import type { ServicingDataset, ServicingModelKit } from '../utils/servicingEngine';
 import type { ParsedOpenJobCards } from '../utils/reportEngine';
 import { formatAmount, formatDisplayDate, formatQty } from '../utils/reportEngine';
+import { computeQuickLineFillRate } from './FillRateView';
 
 export type HomeNavTarget =
   | 'dashboard'
   | 'salesgoodwill'
   | 'inventory'
+  | 'fill_rate'
   | 'vehicles'
   | 'fleet'
   | 'servicing'
@@ -508,8 +511,8 @@ export function HomeDashboard({
         </div>
       </section>
 
-      {/* 5-KPI Cross-Workshop Snapshot */}
-      <section className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 sm:gap-4">
+      {/* 6-KPI Cross-Workshop Snapshot */}
+      <section className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4">
         <button
           type="button"
           onClick={() => onNavigate('dashboard')}
@@ -604,8 +607,55 @@ export function HomeDashboard({
 
         <button
           type="button"
+          onClick={() => onNavigate('fill_rate')}
+          className="text-left bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-4 transition-colors cursor-pointer"
+        >
+          {(() => {
+            const quickFill = fpInventoryReport
+              ? computeQuickLineFillRate(fpInventoryReport.parts)
+              : null;
+            const hasFill = Boolean(quickFill && quickFill.activeSkus > 0);
+            const pct = quickFill?.lineFillPct ?? 0;
+            const whPct = quickFill?.lineFillWithWhPct ?? 0;
+            const toneClass = !hasFill
+              ? 'text-slate-900'
+              : pct >= 85
+                ? 'text-emerald-700'
+                : pct >= 65
+                  ? 'text-amber-600'
+                  : 'text-red-700';
+            return (
+              <>
+                <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                  <span>Fill Rate (FP)</span>
+                  <Gauge className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                </div>
+                <div
+                  className={`text-2xl font-bold font-mono tabular-nums mt-1.5 ${toneClass}`}
+                >
+                  {hasFill ? `${pct.toFixed(1)}%` : '—'}
+                </div>
+                <div className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
+                  {hasFill && quickFill
+                    ? `${quickFill.inStockSkus}/${quickFill.activeSkus} SKUs ready`
+                    : 'No FP demand'}
+                </div>
+                {hasFill && quickFill && (
+                  <div className="text-[11px] text-slate-400 mt-0.5 font-mono tabular-nums">
+                    {whPct > pct + 0.05
+                      ? `WH ${whPct.toFixed(1)}% · ${quickFill.outSkus} out`
+                      : `${quickFill.outSkus} out of stock`}
+                  </div>
+                )}
+              </>
+            );
+          })()}
+        </button>
+
+        <button
+          type="button"
           onClick={() => onNavigate('fleet')}
-          className="col-span-2 md:col-span-1 text-left bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-4 transition-colors cursor-pointer"
+          className="text-left bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-4 transition-colors cursor-pointer"
         >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
             <span>Fleet Coverage</span>

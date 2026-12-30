@@ -180,6 +180,10 @@ export default function App() {
     view: 'vehicles' | 'jobcards' | 'fleet' | 'analytics';
     nonce: number;
   } | null>(null);
+  const [inventoryRequestedSubView, setInventoryRequestedSubView] = useState<{
+    view: 'forecast' | 'fill_rate';
+    nonce: number;
+  } | null>(null);
   const autoFollowEndDateRef = useRef(true);
 
   // Direct Google Sheets (Apps Script) payload & loading state
@@ -778,6 +782,14 @@ export default function App() {
       setActiveTab('vehicles');
       return;
     }
+    if (tab === 'fill_rate') {
+      setInventorySettings((prev) =>
+        prev.purchaseType === 'LP' ? { ...prev, purchaseType: 'FP' } : prev
+      );
+      setInventoryRequestedSubView({ view: 'fill_rate', nonce: Date.now() });
+      setActiveTab('inventory');
+      return;
+    }
     setActiveTab(tab);
   }, []);
 
@@ -1185,6 +1197,7 @@ export default function App() {
               setInventorySettings((prev) => ({ ...prev, ...updates }))
             }
             onOpenSetup={() => setActiveTab('setup')}
+            requestedSubView={inventoryRequestedSubView}
           />
         )}
 

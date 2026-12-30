@@ -23,22 +23,26 @@ import {
   type ParsedOpenJobCards,
 } from './reportEngine';
 
-const INVENTORY_SETTINGS_KEY = 'nitol_inventory_settings_v1';
+const INVENTORY_SETTINGS_KEY = 'nitol_inventory_settings_v2';
+const LEGACY_INVENTORY_SETTINGS_KEY = 'nitol_inventory_settings_v1';
 
 export const DEFAULT_INVENTORY_SETTINGS: InventorySettings = {
   window: '12m',
   priceSegment: 'mrp',
   purchaseType: 'ALL',
   itemScope: 'parts',
-  reorderCoverDays: 30,
-  targetStockMonths: 1.5,
+  reorderCoverDays: 10,
+  targetStockMonths: 1,
 };
 
 export function loadInventorySettings(): InventorySettings {
   try {
-    const raw = localStorage.getItem(INVENTORY_SETTINGS_KEY);
+    const rawV2 = localStorage.getItem(INVENTORY_SETTINGS_KEY);
+    const rawLegacy = !rawV2 ? localStorage.getItem(LEGACY_INVENTORY_SETTINGS_KEY) : null;
+    const raw = rawV2 ?? rawLegacy;
     if (!raw) return DEFAULT_INVENTORY_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<InventorySettings>;
+    const isLegacyMigration = !rawV2 && Boolean(rawLegacy);
     return {
       window:
         parsed.window && ['12m', '6m', '3m', '30d', 'all'].includes(parsed.window)
@@ -57,12 +61,16 @@ export function loadInventorySettings(): InventorySettings {
           ? parsed.itemScope
           : DEFAULT_INVENTORY_SETTINGS.itemScope,
       reorderCoverDays:
-        typeof parsed.reorderCoverDays === 'number' && parsed.reorderCoverDays >= 1
+        !isLegacyMigration &&
+        typeof parsed.reorderCoverDays === 'number' &&
+        parsed.reorderCoverDays >= 1
           ? Math.min(180, Math.round(parsed.reorderCoverDays))
           : DEFAULT_INVENTORY_SETTINGS.reorderCoverDays,
       targetStockMonths:
-        typeof parsed.targetStockMonths === 'number' && parsed.targetStockMonths >= 0.5
-          ? Math.min(12, Math.round(parsed.targetStockMonths * 2) / 2)
+        !isLegacyMigration &&
+        typeof parsed.targetStockMonths === 'number' &&
+        parsed.targetStockMonths >= 0.1
+          ? Math.min(12, Math.round(parsed.targetStockMonths * 10) / 10)
           : DEFAULT_INVENTORY_SETTINGS.targetStockMonths,
     };
   } catch {

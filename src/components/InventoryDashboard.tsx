@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpDown,
   Download,
@@ -56,6 +56,7 @@ interface InventoryDashboardProps {
   inventorySettings: InventorySettings;
   onUpdateSettings: (updates: Partial<InventorySettings>) => void;
   onOpenSetup?: () => void;
+  requestedSubView?: { view: SubView; nonce: number } | null;
 }
 
 const WINDOW_OPTIONS: { id: InventoryWindow; label: string }[] = [
@@ -105,8 +106,14 @@ export function InventoryDashboard({
   inventorySettings,
   onUpdateSettings,
   onOpenSetup,
+  requestedSubView,
 }: InventoryDashboardProps) {
   const [subView, setSubView] = useState<SubView>('forecast');
+  useEffect(() => {
+    if (requestedSubView) {
+      setSubView(requestedSubView.view);
+    }
+  }, [requestedSubView?.nonce, requestedSubView?.view]);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [fmsFilter, setFmsFilter] = useState<FmsClass | 'ALL'>('ALL');
   const [abcFilter, setAbcFilter] = useState<AbcClass | 'ALL'>('ALL');
@@ -545,14 +552,15 @@ export function InventoryDashboard({
               <span className="whitespace-nowrap">Target Stock</span>
               <input
                 type="number"
-                min={0.5}
+                min={0.1}
                 max={12}
-                step={0.5}
+                step={0.1}
                 value={inventorySettings.targetStockMonths}
                 onChange={(e) => {
                   const val = Number(e.target.value);
-                  if (Number.isFinite(val) && val >= 0.5) {
-                    onUpdateSettings({ targetStockMonths: Math.min(12, val) });
+                  if (Number.isFinite(val) && val >= 0.1) {
+                    const rounded = Math.round(val * 10) / 10;
+                    onUpdateSettings({ targetStockMonths: Math.min(12, rounded) });
                   }
                 }}
                 className="w-16 h-9 px-2 text-right font-mono tabular-nums text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
