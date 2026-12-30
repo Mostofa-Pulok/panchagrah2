@@ -159,7 +159,8 @@ export function ItemSearchDashboard({
   isLoading,
   onOpenSetup,
 }: ItemSearchDashboardProps) {
-  const [query, setQuery] = useState('');
+  const [codeQuery, setCodeQuery] = useState('');
+  const [descQuery, setDescQuery] = useState('');
   const [flFilter, setFlFilter] = useState<string>('ALL');
   const [qtyFilter, setQtyFilter] = useState<QtyFilter>('ALL');
   const [locationFilter, setLocationFilter] = useState('');
@@ -183,7 +184,7 @@ export function ItemSearchDashboard({
   // Reset pagination when filters change
   useEffect(() => {
     setVisibleLimit(60);
-  }, [query, flFilter, qtyFilter, locationFilter, modelFilter]);
+  }, [codeQuery, descQuery, flFilter, qtyFilter, locationFilter, modelFilter]);
 
   // Reset drawer model filter whenever switching items
   useEffect(() => {
@@ -277,16 +278,21 @@ export function ItemSearchDashboard({
       });
   }, [parsedCurrentStock]);
 
-  const queryTokens = useMemo(() => tokenizeQuery(query), [query]);
+  const codeTokens = useMemo(() => tokenizeQuery(codeQuery), [codeQuery]);
+  const descTokens = useMemo(() => tokenizeQuery(descQuery), [descQuery]);
+  const locTokens = useMemo(() => tokenizeQuery(locationFilter), [locationFilter]);
+  const modelTokens = useMemo(() => tokenizeQuery(modelFilter), [modelFilter]);
+  const hasTextSearch = codeTokens.length > 0 || descTokens.length > 0;
 
-  // Smart multi-fragment scoring across Item Code (start/middle/end), Alt Code, Description, Location & Model
+  // Dedicated independent filtering & scoring for Item Code (start/middle/end + multi-fragment) and Description
   const results = useMemo<MatchResult[]>(() => {
     const entries = parsedCurrentStock?.entries ?? [];
     if (entries.length === 0) return [];
 
     const locQ = locationFilter.trim().toLowerCase();
     const modelQ = modelFilter.trim().toLowerCase();
-    const compactQuery = query.trim().toLowerCase().replace(/\s+/g, '');
+    const compactCodeQuery = codeQuery.trim().toLowerCase().replace(/[\s*]+/g, '');
+    const cleanDescQuery = descQuery.trim().toLowerCase();
 
     const out: MatchResult[] = [];
 
@@ -310,63 +316,71 @@ export function ItemSearchDashboard({
       if (modelQ && !entry.model.toLowerCase().includes(modelQ)) continue;
 
       let score = 0;
-      let matchHint = '';
+      const hints: string[] = [];
 
-      if (queryTokens.length > 0) {
+      // Dedicated Item Code matching (supports start / middle / end & multi-fragment + Alt Code)
+      if (codeTokens.length > 0) {
         const codeLower = entry.itemCode.toLowerCase();
         const codeNorm = entry.normalizedCode.toLowerCase();
         const altLower = entry.alternatorItemCode.toLowerCase();
-        const descLower = entry.description.toLowerCase();
-        const locLower = entry.location.toLowerCase();
-        const modelLower = entry.model.toLowerCase();
-        const groupLower = entry.group.toLowerCase();
+        const combinedCode = `${codeLower} ${codeNorm} ${altLower}`;
 
-        const combined = `${codeLower} ${codeNorm} ${altLower} ${descLower} ${locLower} ${modelLower} ${groupLower}`;
-
-        // Every token fragment must match somewhere (supports first + last digits of item code!)
-        let allMatched = true;
-        for (const tok of queryTokens) {
-          if (!combined.includes(tok)) {
-            allMatched = false;
+        let allCodeMatched = true;
+        for (const tok of codeTokens) {
+          if (!combinedCode.includes(tok)) {
+            allCodeMatched = false;
             break;
           }
         }
-        if (!allMatched) continue;
+        if (!allCodeMatched) continue;
 
-        // Score relevance strongly prioritizing Item Code (exact / prefix / suffix / multi-part) & Description
-        if (compactQuery && codeNorm === compactQuery) {
+        if (compactCodeQuery && codeNorm === compactCodeQuery) {
           score += 1000;
-          matchHint = 'Exact code';
-        } else if (compactQuery && codeNorm.startsWith(compactQuery)) {
+          hints.push('Exact code');
+        } else if (compactCodeQuery && codeNorm.startsWith(compactCodeQuery)) {
           score += 700;
-          matchHint = 'Code starts with';
-        } else if (compactQuery && codeNorm.endsWith(compactQuery)) {
+          hints.push('Code starts with');
+        } else if (compactCodeQuery && codeNorm.endsWith(compactCodeQuery)) {
           score += 620;
-          matchHint = 'Code ends with';
-        } else if (queryTokens.every((tok) => codeNorm.includes(tok))) {
+          hints.push('Code ends with');
+        } else if (codeTokens.every((tok) => codeNorm.includes(tok) || codeLower.includes(tok))) {
           score += 520;
-          matchHint = queryTokens.length > 1 ? 'Code multi-match' : 'Code contains';
-        } else if (altLower && queryTokens.every((tok) => altLower.includes(tok))) {
-          score += 420;
-          matchHint = 'Alt code match';
-        } else if (queryTokens.every((tok) => descLower.includes(tok))) {
-          score += 320;
-          matchHint = 'Description match';
-        } else if (queryTokens.every((tok) => locLower.includes(tok))) {
-          score += 200;
-          matchHint = 'Location match';
-        } else if (queryTokens.every((tok) => modelLower.includes(tok))) {
-          score += 180;
-          matchHint = 'Model match';
+          hints.push(codeTokens.length > 1 ? 'Code multi-match' : 'Code contains');
         } else {
-          score += 150;
-          matchHint = 'Combined match';
+          score += 420;
+          hints.push('Alt code match');
         }
+      }
 
-        // Small boost for in-stock items when relevance ties
+      // Dedicated Description matching (all tokens must appear in Description)
+      if (descTokens.length > 0) {
+        const descLower = entry.description.toLowerCase();
+
+        let allDescMatched = true;
+        for (const tok of descTokens) {
+          if (!descLower.includes(tok)) {
+            allDescMatched = false;
+            break;
+          }
+        }
+        if (!allDescMatched) continue;
+
+        if (cleanDescQuery && descLower.startsWith(cleanDescQuery)) {
+          score += 420;
+          hints.push('Desc starts with');
+        } else if (cleanDescQuery && descLower.includes(cleanDescQuery)) {
+          score += 360;
+          hints.push('Desc match');
+        } else {
+          score += 300;
+          hints.push('Desc multi-match');
+        }
+      }
+
+      if (hasTextSearch) {
         if (entry.qty > 0) score += 15;
       } else {
-        // Default ordering when no search query: keep in-stock slightly ahead of zero-stock for faster browsing
+        // Default ordering when no search query: keep in-stock slightly ahead of zero-stock
         score = entry.qty > 0 ? 10 : 0;
       }
 
@@ -378,13 +392,13 @@ export function ItemSearchDashboard({
       out.push({
         entry,
         score,
-        matchHint,
+        matchHint: hints.join(' · '),
         usageCount: (primaryStats?.usageCount ?? 0) + (altStats?.usageCount ?? 0),
         distinctModels: Math.max(primaryStats?.distinctModels ?? 0, altStats?.distinctModels ?? 0),
       });
     }
 
-    if (queryTokens.length > 0) {
+    if (hasTextSearch) {
       out.sort(
         (a, b) =>
           b.score - a.score ||
@@ -407,8 +421,11 @@ export function ItemSearchDashboard({
     qtyFilter,
     locationFilter,
     modelFilter,
-    query,
-    queryTokens,
+    codeQuery,
+    descQuery,
+    codeTokens,
+    descTokens,
+    hasTextSearch,
     usageStatsMap,
   ]);
 
@@ -516,7 +533,8 @@ export function ItemSearchDashboard({
   };
 
   const resetAllFilters = () => {
-    setQuery('');
+    setCodeQuery('');
+    setDescQuery('');
     setFlFilter('ALL');
     setQtyFilter('ALL');
     setLocationFilter('');
@@ -524,7 +542,12 @@ export function ItemSearchDashboard({
   };
 
   const hasAnyFilter = Boolean(
-    query.trim() || flFilter !== 'ALL' || qtyFilter !== 'ALL' || locationFilter.trim() || modelFilter.trim()
+    codeQuery.trim() ||
+      descQuery.trim() ||
+      flFilter !== 'ALL' ||
+      qtyFilter !== 'ALL' ||
+      locationFilter.trim() ||
+      modelFilter.trim()
   );
 
   if (!parsedCurrentStock && !isLoading) {
@@ -561,8 +584,9 @@ export function ItemSearchDashboard({
             <div>
               <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Item Search</h1>
               <p className="text-xs sm:text-sm text-blue-100 mt-0.5">
-                Type any part of an Item Code (first, middle, or last digits) or Description — use
-                space to combine fragments like <span className="font-mono text-white">2527 0145</span>.
+                Search separately by <span className="text-white font-medium">Item Code</span> (first,
+                middle, or last digits like <span className="font-mono text-white">2527 0145</span>)
+                and <span className="text-white font-medium">Description</span> — or use both together.
               </p>
             </div>
             <div className="text-xs text-blue-100 font-mono tabular-nums whitespace-nowrap">
@@ -571,31 +595,80 @@ export function ItemSearchDashboard({
             </div>
           </div>
 
-          <div className="relative">
-            <Search
-              className="w-5 h-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
-              aria-hidden="true"
-            />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search Item Code (e.g. 130145 or 2527 0145) or Description (e.g. oil filter, clutch)..."
-              aria-label="Search spare parts by item code or description"
-              autoComplete="off"
-              spellCheck={false}
-              className="w-full h-12 sm:h-14 pl-12 pr-12 text-sm sm:text-base font-medium bg-white text-slate-900 placeholder:text-slate-400 rounded-xl border-0 shadow-sm focus:outline-none focus:ring-4 focus:ring-cyan-300/40"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery('')}
-                aria-label="Clear search"
-                className="absolute right-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {/* Item Code Search Bar */}
+            <div>
+              <label
+                htmlFor="item-code-search"
+                className="block text-[11px] font-semibold uppercase tracking-wide text-blue-100 mb-1"
               >
-                <X className="w-4 h-4" aria-hidden="true" />
-              </button>
-            )}
+                Item Code
+              </label>
+              <div className="relative">
+                <Search
+                  className="w-4 h-4 sm:w-5 sm:h-5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  id="item-code-search"
+                  type="text"
+                  value={codeQuery}
+                  onChange={(e) => setCodeQuery(e.target.value)}
+                  placeholder="Any digits (e.g. 130145 or 2527 0145)..."
+                  aria-label="Search by item code"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="w-full h-12 sm:h-13 pl-10 sm:pl-11 pr-10 text-sm sm:text-base font-mono font-medium bg-white text-slate-900 placeholder:font-sans placeholder:text-slate-400 rounded-xl border-0 shadow-sm focus:outline-none focus:ring-4 focus:ring-cyan-300/40"
+                />
+                {codeQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setCodeQuery('')}
+                    aria-label="Clear item code search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Description Search Bar */}
+            <div>
+              <label
+                htmlFor="item-desc-search"
+                className="block text-[11px] font-semibold uppercase tracking-wide text-blue-100 mb-1"
+              >
+                Description
+              </label>
+              <div className="relative">
+                <Search
+                  className="w-4 h-4 sm:w-5 sm:h-5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  id="item-desc-search"
+                  type="text"
+                  value={descQuery}
+                  onChange={(e) => setDescQuery(e.target.value)}
+                  placeholder="Part name or size (e.g. oil filter, 380)..."
+                  aria-label="Search by description"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="w-full h-12 sm:h-13 pl-10 sm:pl-11 pr-10 text-sm sm:text-base font-medium bg-white text-slate-900 placeholder:text-slate-400 rounded-xl border-0 shadow-sm focus:outline-none focus:ring-4 focus:ring-cyan-300/40"
+                />
+                {descQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setDescQuery('')}
+                    aria-label="Clear description search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
 
           {/* Interactive Compact Filter Row right inside the console */}
@@ -820,7 +893,7 @@ export function ItemSearchDashboard({
                         <td className="py-3 px-3.5 align-top whitespace-nowrap">
                           <div className="flex items-center gap-1.5">
                             <span className="font-mono font-bold text-[13px] text-slate-900">
-                              {highlightFragments(entry.itemCode, queryTokens)}
+                              {highlightFragments(entry.itemCode, codeTokens)}
                             </span>
                             <button
                               type="button"
@@ -841,7 +914,7 @@ export function ItemSearchDashboard({
                           </div>
                           {entry.alternatorItemCode && (
                             <div className="text-[11px] font-mono text-indigo-700 mt-0.5">
-                              Alt: {highlightFragments(entry.alternatorItemCode, queryTokens)}
+                              Alt: {highlightFragments(entry.alternatorItemCode, codeTokens)}
                             </div>
                           )}
                           {matchHint && (
@@ -851,7 +924,7 @@ export function ItemSearchDashboard({
 
                         <td className="py-3 px-3.5 align-top min-w-[220px] max-w-[340px]">
                           <div className="text-[13px] font-medium text-slate-900 leading-snug">
-                            {highlightFragments(entry.description || '—', queryTokens)}
+                            {highlightFragments(entry.description || '—', descTokens)}
                           </div>
                           <div className="text-[11px] text-slate-500 mt-0.5">
                             {[entry.group, entry.cat, entry.ob ? `OB ${entry.ob}` : '']
@@ -865,6 +938,11 @@ export function ItemSearchDashboard({
                           {entry.ptsOfferPrice > 0 && (
                             <div className="text-[10.5px] text-slate-500">
                               PTS {fmtBdt(entry.ptsOfferPrice)}
+                            </div>
+                          )}
+                          {entry.otcOfferPrice > 0 && (
+                            <div className="text-[10.5px] text-teal-700">
+                              OTC {fmtBdt(entry.otcOfferPrice)}
                             </div>
                           )}
                         </td>
@@ -888,7 +966,7 @@ export function ItemSearchDashboard({
                           {entry.location ? (
                             <span className="inline-flex items-center gap-1 font-mono font-semibold text-[#0e7490]">
                               <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                              {highlightFragments(entry.location, queryTokens)}
+                              {highlightFragments(entry.location, locTokens)}
                             </span>
                           ) : (
                             <span className="text-slate-400">—</span>
@@ -913,7 +991,7 @@ export function ItemSearchDashboard({
 
                         <td className="py-3 px-3 align-top max-w-[160px]">
                           <span className="text-slate-700 line-clamp-2">
-                            {entry.model ? highlightFragments(entry.model, queryTokens) : '—'}
+                            {entry.model ? highlightFragments(entry.model, modelTokens) : '—'}
                           </span>
                         </td>
 
@@ -954,7 +1032,7 @@ export function ItemSearchDashboard({
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
                         <span className="font-mono font-bold text-sm text-slate-900 break-all">
-                          {highlightFragments(entry.itemCode, queryTokens)}
+                          {highlightFragments(entry.itemCode, codeTokens)}
                         </span>
                         <button
                           type="button"
@@ -974,7 +1052,7 @@ export function ItemSearchDashboard({
                       </div>
                       {entry.alternatorItemCode && (
                         <div className="text-[11px] font-mono text-indigo-700 mt-0.5 break-all">
-                          Alt: {highlightFragments(entry.alternatorItemCode, queryTokens)}
+                          Alt: {highlightFragments(entry.alternatorItemCode, codeTokens)}
                         </div>
                       )}
                     </div>
@@ -994,14 +1072,14 @@ export function ItemSearchDashboard({
                   </div>
 
                   <p className="text-sm font-medium text-slate-800 mt-2 leading-snug">
-                    {highlightFragments(entry.description || '—', queryTokens)}
+                    {highlightFragments(entry.description || '—', descTokens)}
                   </p>
 
                   <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-600">
                     {entry.location && (
                       <span className="inline-flex items-center gap-1 font-mono font-semibold text-[#0e7490]">
                         <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
-                        {highlightFragments(entry.location, queryTokens)}
+                        {highlightFragments(entry.location, locTokens)}
                       </span>
                     )}
                     {entry.fastLocal && (
@@ -1012,6 +1090,16 @@ export function ItemSearchDashboard({
                     {entry.mrp > 0 && (
                       <span className="font-mono font-semibold text-slate-800">
                         MRP {fmtBdt(entry.mrp)}
+                      </span>
+                    )}
+                    {entry.ptsOfferPrice > 0 && (
+                      <span className="font-mono text-slate-600">
+                        PTS {fmtBdt(entry.ptsOfferPrice)}
+                      </span>
+                    )}
+                    {entry.otcOfferPrice > 0 && (
+                      <span className="font-mono font-medium text-teal-700">
+                        OTC {fmtBdt(entry.otcOfferPrice)}
                       </span>
                     )}
                   </div>
@@ -1140,6 +1228,11 @@ export function ItemSearchDashboard({
                   {selectedItem.ptsOfferPrice > 0 && (
                     <div className="text-[10.5px] font-mono text-slate-500">
                       PTS {fmtBdt(selectedItem.ptsOfferPrice)}
+                    </div>
+                  )}
+                  {selectedItem.otcOfferPrice > 0 && (
+                    <div className="text-[10.5px] font-mono font-medium text-teal-700">
+                      OTC {fmtBdt(selectedItem.otcOfferPrice)}
                     </div>
                   )}
                 </div>
