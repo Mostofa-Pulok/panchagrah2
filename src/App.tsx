@@ -797,6 +797,26 @@ export default function App() {
       setActiveTab('vehicles');
       return;
     }
+    if (tab === 'stock_alerts_parts') {
+      setInventorySettings((prev) => ({
+        ...prev,
+        itemScope: 'parts',
+        purchaseType: 'FP',
+      }));
+      setInventoryRequestedSubView({ view: 'forecast', nonce: Date.now() });
+      setActiveTab('inventory');
+      return;
+    }
+    if (tab === 'stock_alerts_lubricants') {
+      setInventorySettings((prev) => ({
+        ...prev,
+        itemScope: 'lubricant',
+        purchaseType: 'ALL',
+      }));
+      setInventoryRequestedSubView({ view: 'forecast', nonce: Date.now() });
+      setActiveTab('inventory');
+      return;
+    }
     if (tab === 'fill_rate') {
       setInventorySettings((prev) => ({
         ...prev,

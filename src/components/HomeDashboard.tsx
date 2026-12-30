@@ -24,6 +24,8 @@ export type HomeNavTarget =
   | 'dashboard'
   | 'salesgoodwill'
   | 'inventory'
+  | 'stock_alerts_parts'
+  | 'stock_alerts_lubricants'
   | 'fill_rate'
   | 'fill_rate_lubricants'
   | 'vehicles'
@@ -584,30 +586,74 @@ export function HomeDashboard({
           )}
         </button>
 
-        <button
-          type="button"
-          onClick={() => onNavigate('inventory')}
-          className="text-left bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-4 transition-colors cursor-pointer"
-        >
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Stock Alerts (FP)</span>
+        <div className="bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500 px-0.5">
+            <span>Stock Alerts</span>
             <Package className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
           </div>
-          <div
-            className={`text-2xl font-bold font-mono tabular-nums mt-1.5 ${
-              fpInventoryReport && fpInventoryReport.kpis.outOfStockCount > 0
-                ? 'text-red-700'
-                : 'text-slate-900'
-            }`}
-          >
-            {fpInventoryReport ? fpInventoryReport.kpis.totalAlertCount.toLocaleString('en-US') : '—'}
+
+          <div className="flex flex-col divide-y divide-slate-100">
+            <button
+              type="button"
+              onClick={() => onNavigate('stock_alerts_parts')}
+              className="w-full text-left py-1 px-1 -mx-1 rounded-md hover:bg-slate-50 transition-colors cursor-pointer"
+            >
+              <div className="flex items-baseline justify-between gap-1.5">
+                <span className="text-[11px] font-medium text-slate-600 whitespace-nowrap">
+                  Parts (FP)
+                </span>
+                <span
+                  className={`text-sm font-bold font-mono tabular-nums ${
+                    !fpInventoryReport
+                      ? 'text-slate-400'
+                      : fpInventoryReport.kpis.outOfStockCount > 0
+                        ? 'text-red-700'
+                        : 'text-slate-900'
+                  }`}
+                >
+                  {fpInventoryReport
+                    ? fpInventoryReport.kpis.totalAlertCount.toLocaleString('en-US')
+                    : '—'}
+                </span>
+              </div>
+              <div className="text-[10.5px] text-slate-400 font-mono tabular-nums">
+                {fpInventoryReport
+                  ? `${fpInventoryReport.kpis.outOfStockCount} out · ${fpInventoryReport.kpis.skusToOrderCount} order`
+                  : 'No data'}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('stock_alerts_lubricants')}
+              className="w-full text-left pt-1.5 pb-0.5 px-1 -mx-1 rounded-md hover:bg-slate-50 transition-colors cursor-pointer"
+            >
+              <div className="flex items-baseline justify-between gap-1.5">
+                <span className="text-[11px] font-medium text-slate-600 whitespace-nowrap">
+                  Lubricants
+                </span>
+                <span
+                  className={`text-sm font-bold font-mono tabular-nums ${
+                    !lubricantInventoryReport
+                      ? 'text-slate-400'
+                      : lubricantInventoryReport.kpis.outOfStockCount > 0
+                        ? 'text-red-700'
+                        : 'text-slate-900'
+                  }`}
+                >
+                  {lubricantInventoryReport
+                    ? lubricantInventoryReport.kpis.totalAlertCount.toLocaleString('en-US')
+                    : '—'}
+                </span>
+              </div>
+              <div className="text-[10.5px] text-slate-400 font-mono tabular-nums">
+                {lubricantInventoryReport
+                  ? `${lubricantInventoryReport.kpis.outOfStockCount} out · ${lubricantInventoryReport.kpis.skusToOrderCount} order · All`
+                  : 'No data'}
+              </div>
+            </button>
           </div>
-          <div className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
-            {fpInventoryReport
-              ? `${fpInventoryReport.kpis.outOfStockCount} out · ${fpInventoryReport.kpis.skusToOrderCount} to order`
-              : 'No FP stock data'}
-          </div>
-        </button>
+        </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 px-0.5">
