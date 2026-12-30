@@ -1057,75 +1057,8 @@ export function HomeDashboard({
         </div>
       </section>
 
-      {/* Bottom Two-Column Strip: Scrap Snapshot + Top Vehicle Models */}
-      <section className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
-        {/* Scrap Disposal Quick Breakdown */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between gap-4">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-semibold text-slate-900">Scrap Disposal Snapshot</h2>
-              <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
-                {formatDisplayDate(startDate)} – {formatDisplayDate(endDate)}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('records')}
-              className="text-xs font-medium text-[#1e40af] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Records
-            </button>
-          </div>
-
-          {!scrapReport ? (
-            <p className="text-xs text-slate-500 py-4 text-center">
-              Issue Report data is not loaded yet.
-            </p>
-          ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="p-3 bg-slate-50 rounded-lg">
-                <div className="text-[11px] text-slate-500">Oil (ACE)</div>
-                <div className="text-base font-bold font-mono tabular-nums text-slate-900 mt-0.5">
-                  {formatQty(scrapReport.kpis.aceOilLiters)} L
-                </div>
-                <div className="text-[11px] text-slate-500 font-mono tabular-nums">
-                  {scrapReport.rows.engineOilAce.totalJobCards} JCs
-                </div>
-              </div>
-              <div className="p-3 bg-slate-50 rounded-lg">
-                <div className="text-[11px] text-slate-500">Oil (Non ACE)</div>
-                <div className="text-base font-bold font-mono tabular-nums text-slate-900 mt-0.5">
-                  {formatQty(scrapReport.kpis.nonAceOilLiters)} L
-                </div>
-                <div className="text-[11px] text-slate-500 font-mono tabular-nums">
-                  {scrapReport.rows.engineOilNonAce.totalJobCards} JCs
-                </div>
-              </div>
-              <div className="p-3 bg-slate-50 rounded-lg">
-                <div className="text-[11px] text-slate-500">Total Filters</div>
-                <div className="text-base font-bold font-mono tabular-nums text-slate-900 mt-0.5">
-                  {formatQty(scrapReport.kpis.totalFiltersIssued)}
-                </div>
-                <div className="text-[11px] text-slate-500 font-mono tabular-nums">
-                  Fuel {formatQty(scrapReport.rows.fuelFilter.totalQty)} · Oil{' '}
-                  {formatQty(scrapReport.rows.oilFilter.totalQty)}
-                </div>
-              </div>
-              <div className="p-3 bg-slate-50 rounded-lg">
-                <div className="text-[11px] text-slate-500">Matched Amt</div>
-                <div className="text-base font-bold font-mono tabular-nums text-slate-900 mt-0.5">
-                  {scrapReport.kpis.totalAmount > 0
-                    ? formatAmount(scrapReport.kpis.totalAmount)
-                    : scrapReport.kpis.matchedLineItems}
-                </div>
-                <div className="text-[11px] text-slate-500 font-mono tabular-nums">
-                  {scrapReport.kpis.matchedLineItems} lines
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-
+      {/* Bottom Strip: Top Vehicle Models */}
+      <section>
         {/* Top Models & Workshop Load */}
         <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between gap-4">
           <div className="flex items-center justify-between gap-2">
@@ -1151,7 +1084,7 @@ export function HomeDashboard({
               Vehicle job card data is not loaded yet.
             </p>
           ) : (
-            <div className="space-y-2.5">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-2.5">
               {topModels.map((m) => {
                 const pct = Math.max(4, Math.round((m.count / maxModelCount) * 100));
                 return (
