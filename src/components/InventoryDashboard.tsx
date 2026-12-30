@@ -145,8 +145,8 @@ export function InventoryDashboard({
   }, [report]);
 
   const quickFill = useMemo(
-    () => (report ? computeQuickLineFillRate(report.parts) : null),
-    [report]
+    () => (report ? computeQuickLineFillRate(report.parts, isLubricantScope) : null),
+    [report, isLubricantScope]
   );
 
   const quickOverstock = useMemo(

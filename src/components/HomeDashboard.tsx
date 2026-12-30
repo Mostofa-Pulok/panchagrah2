@@ -25,6 +25,7 @@ export type HomeNavTarget =
   | 'salesgoodwill'
   | 'inventory'
   | 'fill_rate'
+  | 'fill_rate_lubricants'
   | 'vehicles'
   | 'fleet'
   | 'servicing'
@@ -38,8 +39,10 @@ interface HomeDashboardProps {
   startDate: string;
   endDate: string;
   scrapReport: ComputedReport | null;
-  /** Always filtered strictly to FP Items (purchaseType: 'FP'). */
+  /** Always filtered strictly to Parts + FP Items (purchaseType: 'FP'). */
   fpInventoryReport: InventoryReport | null;
+  /** Always filtered strictly to Lubricants + All purchase types. */
+  lubricantInventoryReport: InventoryReport | null;
   parsedOpenJobCards: ParsedOpenJobCards | null;
   vehicleReport: VehicleReport | null;
   fleetReport: FleetReport | null;
@@ -138,6 +141,7 @@ export function HomeDashboard({
   endDate,
   scrapReport,
   fpInventoryReport,
+  lubricantInventoryReport,
   parsedOpenJobCards,
   vehicleReport,
   fleetReport,
@@ -605,52 +609,87 @@ export function HomeDashboard({
           </div>
         </button>
 
-        <button
-          type="button"
-          onClick={() => onNavigate('fill_rate')}
-          className="text-left bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-4 transition-colors cursor-pointer"
-        >
+        <div className="bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500 px-0.5">
+            <span>Fill Rate</span>
+            <Gauge className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+          </div>
+
           {(() => {
-            const quickFill = fpInventoryReport
-              ? computeQuickLineFillRate(fpInventoryReport.parts)
+            const partsFill = fpInventoryReport
+              ? computeQuickLineFillRate(fpInventoryReport.parts, false)
               : null;
-            const hasFill = Boolean(quickFill && quickFill.activeSkus > 0);
-            const pct = quickFill?.lineFillPct ?? 0;
-            const whPct = quickFill?.lineFillWithWhPct ?? 0;
-            const toneClass = !hasFill
-              ? 'text-slate-900'
-              : pct >= 85
-                ? 'text-emerald-700'
-                : pct >= 65
-                  ? 'text-amber-600'
-                  : 'text-red-700';
+            const lubeFill = lubricantInventoryReport
+              ? computeQuickLineFillRate(lubricantInventoryReport.parts, true)
+              : null;
+
+            const getTone = (hasData: boolean, pct: number) =>
+              !hasData
+                ? 'text-slate-400'
+                : pct >= 85
+                  ? 'text-emerald-700'
+                  : pct >= 65
+                    ? 'text-amber-600'
+                    : 'text-red-700';
+
+            const partsHas = Boolean(partsFill && partsFill.activeSkus > 0);
+            const lubeHas = Boolean(lubeFill && lubeFill.activeSkus > 0);
+
             return (
-              <>
-                <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-                  <span>Fill Rate (FP)</span>
-                  <Gauge className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
-                </div>
-                <div
-                  className={`text-2xl font-bold font-mono tabular-nums mt-1.5 ${toneClass}`}
+              <div className="flex flex-col divide-y divide-slate-100">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('fill_rate')}
+                  className="w-full text-left py-1 px-1 -mx-1 rounded-md hover:bg-slate-50 transition-colors cursor-pointer"
                 >
-                  {hasFill ? `${pct.toFixed(1)}%` : '—'}
-                </div>
-                <div className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
-                  {hasFill && quickFill
-                    ? `${quickFill.inStockSkus}/${quickFill.activeSkus} SKUs ready`
-                    : 'No FP demand'}
-                </div>
-                {hasFill && quickFill && (
-                  <div className="text-[11px] text-slate-400 mt-0.5 font-mono tabular-nums">
-                    {whPct > pct + 0.05
-                      ? `WH ${whPct.toFixed(1)}% · ${quickFill.outSkus} out`
-                      : `${quickFill.outSkus} out of stock`}
+                  <div className="flex items-baseline justify-between gap-1.5">
+                    <span className="text-[11px] font-medium text-slate-600 whitespace-nowrap">
+                      Parts (FP)
+                    </span>
+                    <span
+                      className={`text-sm font-bold font-mono tabular-nums ${getTone(
+                        partsHas,
+                        partsFill?.lineFillPct ?? 0
+                      )}`}
+                    >
+                      {partsHas && partsFill ? `${partsFill.lineFillPct.toFixed(1)}%` : '—'}
+                    </span>
                   </div>
-                )}
-              </>
+                  <div className="text-[10.5px] text-slate-400 font-mono tabular-nums">
+                    {partsHas && partsFill
+                      ? `${partsFill.inStockSkus}/${partsFill.activeSkus} ready`
+                      : 'No demand'}
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onNavigate('fill_rate_lubricants')}
+                  className="w-full text-left pt-1.5 pb-0.5 px-1 -mx-1 rounded-md hover:bg-slate-50 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-baseline justify-between gap-1.5">
+                    <span className="text-[11px] font-medium text-slate-600 whitespace-nowrap">
+                      Lubricants
+                    </span>
+                    <span
+                      className={`text-sm font-bold font-mono tabular-nums ${getTone(
+                        lubeHas,
+                        lubeFill?.lineFillPct ?? 0
+                      )}`}
+                    >
+                      {lubeHas && lubeFill ? `${lubeFill.lineFillPct.toFixed(1)}%` : '—'}
+                    </span>
+                  </div>
+                  <div className="text-[10.5px] text-slate-400 font-mono tabular-nums">
+                    {lubeHas && lubeFill
+                      ? `${lubeFill.inStockSkus}/${lubeFill.activeSkus} ready · All`
+                      : 'No demand'}
+                  </div>
+                </button>
+              </div>
             );
           })()}
-        </button>
+        </div>
 
         <button
           type="button"

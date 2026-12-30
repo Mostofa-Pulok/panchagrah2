@@ -655,10 +655,25 @@ export default function App() {
 
   const homeFpInventoryReport = useMemo(() => {
     if (!parsedCurrentStock && !parsedIssues) return null;
-    if (inventorySettings.purchaseType === 'FP') return inventoryReport;
+    if (inventorySettings.itemScope === 'parts' && inventorySettings.purchaseType === 'FP') {
+      return inventoryReport;
+    }
     return computeInventoryReport(parsedCurrentStock, parsedIssues, parsedOpenJobCards, {
       ...inventorySettings,
+      itemScope: 'parts',
       purchaseType: 'FP',
+    });
+  }, [parsedCurrentStock, parsedIssues, parsedOpenJobCards, inventorySettings, inventoryReport]);
+
+  const homeLubricantInventoryReport = useMemo(() => {
+    if (!parsedCurrentStock && !parsedIssues) return null;
+    if (inventorySettings.itemScope === 'lubricant') {
+      return inventoryReport;
+    }
+    return computeInventoryReport(parsedCurrentStock, parsedIssues, parsedOpenJobCards, {
+      ...inventorySettings,
+      itemScope: 'lubricant',
+      purchaseType: 'ALL',
     });
   }, [parsedCurrentStock, parsedIssues, parsedOpenJobCards, inventorySettings, inventoryReport]);
 
@@ -783,9 +798,21 @@ export default function App() {
       return;
     }
     if (tab === 'fill_rate') {
-      setInventorySettings((prev) =>
-        prev.purchaseType === 'LP' ? { ...prev, purchaseType: 'FP' } : prev
-      );
+      setInventorySettings((prev) => ({
+        ...prev,
+        itemScope: 'parts',
+        purchaseType: 'FP',
+      }));
+      setInventoryRequestedSubView({ view: 'fill_rate', nonce: Date.now() });
+      setActiveTab('inventory');
+      return;
+    }
+    if (tab === 'fill_rate_lubricants') {
+      setInventorySettings((prev) => ({
+        ...prev,
+        itemScope: 'lubricant',
+        purchaseType: 'ALL',
+      }));
       setInventoryRequestedSubView({ view: 'fill_rate', nonce: Date.now() });
       setActiveTab('inventory');
       return;
@@ -1133,6 +1160,7 @@ export default function App() {
             endDate={settings.endDate}
             scrapReport={report}
             fpInventoryReport={homeFpInventoryReport}
+            lubricantInventoryReport={homeLubricantInventoryReport}
             parsedOpenJobCards={parsedOpenJobCards}
             vehicleReport={vehicleReport}
             fleetReport={fleetReport}

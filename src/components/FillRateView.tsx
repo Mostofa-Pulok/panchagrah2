@@ -115,7 +115,10 @@ export function isFpFillRatePart(p: InventoryPartAnalytics): boolean {
   return (p.purchaseTypeLabel || '').trim() === 'FP Items';
 }
 
-export function computeQuickLineFillRate(parts: InventoryPartAnalytics[]): {
+export function computeQuickLineFillRate(
+  parts: InventoryPartAnalytics[],
+  includeAllTypes = false
+): {
   lineFillPct: number;
   lineFillWithWhPct: number;
   activeSkus: number;
@@ -130,7 +133,8 @@ export function computeQuickLineFillRate(parts: InventoryPartAnalytics[]): {
   let outSkus = 0;
 
   for (const p of parts) {
-    if (p.issuedQtyInWindow <= 0 || !isFpFillRatePart(p)) continue;
+    if (p.issuedQtyInWindow <= 0) continue;
+    if (!includeAllTypes && !isFpFillRatePart(p)) continue;
     const lines = p.issueLinesInWindow > 0 ? p.issueLinesInWindow : 1;
     activeSkus += 1;
     totalLines += lines;
@@ -185,11 +189,14 @@ export function FillRateView({
 
   const segment = inventorySettings.priceSegment;
   const priceLabel = getPriceSegmentLabel(segment);
+  const isLubricantScope = inventorySettings.itemScope === 'lubricant';
 
   const analytics = useMemo(() => {
     const allActiveParts = report.parts.filter((p) => p.issuedQtyInWindow > 0);
-    const activeParts = allActiveParts.filter(isFpFillRatePart);
-    const excludedNonFpSkus = allActiveParts.length - activeParts.length;
+    const activeParts = isLubricantScope
+      ? allActiveParts
+      : allActiveParts.filter(isFpFillRatePart);
+    const excludedNonFpSkus = isLubricantScope ? 0 : allActiveParts.length - activeParts.length;
     let totalLines = 0;
     let inStockLines = 0;
     let inStockWithWhLines = 0;
@@ -540,24 +547,30 @@ export function FillRateView({
       r.part.recommendedOrderQty,
     ]);
     const csv = [header, ...rows].map((row) => row.map(escapeCsvCell).join(',')).join('\n');
-    triggerCsvDownload(`spare-parts-fill-rate-fp-${gapFilter.toLowerCase()}.csv`, csv);
+    const filename = isLubricantScope
+      ? `lubricants-fill-rate-all-${gapFilter.toLowerCase()}.csv`
+      : `spare-parts-fill-rate-fp-${gapFilter.toLowerCase()}.csv`;
+    triggerCsvDownload(filename, csv);
   };
 
   if (analytics.activeSkuCount === 0) {
     const isLpFilterActive =
-      inventorySettings.itemScope !== 'lubricant' &&
-      inventorySettings.purchaseType === 'LP';
+      !isLubricantScope && inventorySettings.purchaseType === 'LP';
     return (
       <section className="bg-white border border-slate-200 rounded-xl p-8 text-center">
         <h3 className="text-base font-semibold text-slate-900">
           {isLpFilterActive
             ? 'Fill Rate Tracks FP Items (F) Only'
-            : 'No Active FP Demand in Selected Window'}
+            : isLubricantScope
+              ? 'No Active Lubricant Demand in Selected Window'
+              : 'No Active FP Demand in Selected Window'}
         </h3>
         <p className="text-sm text-slate-600 mt-1 max-w-md mx-auto">
           {isLpFilterActive
             ? 'LP Items (L) are excluded from Fill Rate calculations. Switch the filter to FP Items or All to view the FP Fill Rate dashboard.'
-            : 'Switch the Demand Window or Group filter above to measure FP Items (F) Fill Rate against your Current Stock.'}
+            : isLubricantScope
+              ? 'Switch the Demand Window above to measure Lubricant Fill Rate against your Current Stock.'
+              : 'Switch the Demand Window or Group filter above to measure FP Items (F) Fill Rate against your Current Stock.'}
         </p>
         {isLpFilterActive && onSwitchToFp && (
           <button
@@ -593,16 +606,28 @@ export function FillRateView({
       <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div>
           <h2 className="text-base font-bold text-slate-900">
-            Spare Parts Fill Rate (FP Items Only)
+            {isLubricantScope
+              ? 'Lubricants Fill Rate (All Purchase Types)'
+              : 'Spare Parts Fill Rate (FP Items Only)'}
           </h2>
           <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-            FP Items (F) only · {analytics.totalLines.toLocaleString('en-US')} active demand lines across{' '}
-            {analytics.activeSkuCount.toLocaleString('en-US')} FP SKUs vs live Current Stock (
-            {report.windowLabel}
-            {analytics.excludedNonFpSkus > 0
-              ? ` · ${analytics.excludedNonFpSkus.toLocaleString('en-US')} LP/non-FP SKUs excluded`
-              : ' · LP items excluded'}
-            ).
+            {isLubricantScope ? (
+              <>
+                Lubricants · All types · {analytics.totalLines.toLocaleString('en-US')} active demand lines across{' '}
+                {analytics.activeSkuCount.toLocaleString('en-US')} SKUs vs live Current Stock (
+                {report.windowLabel}).
+              </>
+            ) : (
+              <>
+                FP Items (F) only · {analytics.totalLines.toLocaleString('en-US')} active demand lines across{' '}
+                {analytics.activeSkuCount.toLocaleString('en-US')} FP SKUs vs live Current Stock (
+                {report.windowLabel}
+                {analytics.excludedNonFpSkus > 0
+                  ? ` · ${analytics.excludedNonFpSkus.toLocaleString('en-US')} LP/non-FP SKUs excluded`
+                  : ' · LP items excluded'}
+                ).
+              </>
+            )}
           </p>
         </div>
 
