@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChevronDown,
-  ChevronUp,
   Eye,
+  Loader2,
   Pencil,
   Plus,
   Printer,
@@ -10,6 +9,7 @@ import {
   RotateCcw,
   Search,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import type { JobCardLookupEntry } from '../types';
 import { normalizeCode, type ParsedIssueReport, type ParsedOpenJobCards } from '../utils/reportEngine';
@@ -33,8 +33,11 @@ import {
   generateEstimateRef,
   getVatLabel,
   loadEstimateDraft,
+  sanitizeRefFilename,
   saveBranchInfo,
   saveEstimateDraft,
+  stripBranchPrefix,
+  stripMobilePrefix,
   type AlternativeCodeEntry,
   type EstimateDraftState,
   type EstimateItemGroup,
@@ -66,11 +69,15 @@ export function EstimateDashboard({
   const [draft, setDraft] = useState<EstimateDraftState>(() => loadEstimateDraft());
   const [viewMode, setViewMode] = useState<'edit' | 'preview'>('edit');
   const [confirmReset, setConfirmReset] = useState(false);
-  const [showBranchEditor, setShowBranchEditor] = useState(false);
+  const [isImportingPdf, setIsImportingPdf] = useState(false);
+  const [pdfNotice, setPdfNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const pdfInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Vehicle lookup autocomplete state
+  // Vehicle & Chassis lookup autocomplete state
   const [vehicleDropdownOpen, setVehicleDropdownOpen] = useState(false);
+  const [chassisDropdownOpen, setChassisDropdownOpen] = useState(false);
   const vehicleBoxRef = useRef<HTMLDivElement | null>(null);
+  const chassisBoxRef = useRef<HTMLDivElement | null>(null);
 
   // Part quick-add state
   const [partQuery, setPartQuery] = useState('');
@@ -102,6 +109,9 @@ export function EstimateDashboard({
       if (vehicleBoxRef.current && !vehicleBoxRef.current.contains(e.target as Node)) {
         setVehicleDropdownOpen(false);
       }
+      if (chassisBoxRef.current && !chassisBoxRef.current.contains(e.target as Node)) {
+        setChassisDropdownOpen(false);
+      }
       if (partBoxRef.current && !partBoxRef.current.contains(e.target as Node)) {
         setPartDropdownOpen(false);
       }
@@ -127,7 +137,7 @@ export function EstimateDashboard({
 
   const matchingVehicles = useMemo(() => {
     const q = draft.vehicle.vehRegNo.trim().toLowerCase();
-    if (!q) return vehicles.slice(0, 10);
+    if (!q) return vehicles.filter((v) => v.vehRegNo.trim()).slice(0, 10);
     const compactQ = q.replace(/[^a-z0-9]+/g, '');
     return vehicles
       .filter((v) => {
@@ -135,10 +145,11 @@ export function EstimateDashboard({
         const regCompact = reg.replace(/[^a-z0-9]+/g, '');
         const cust = v.customerName.toLowerCase();
         const ch = (v.chassisNo ?? '').toLowerCase();
+        const chCompact = ch.replace(/[^a-z0-9]+/g, '');
         const mod = v.model.toLowerCase();
         return (
           reg.includes(q) ||
-          (compactQ.length >= 2 && regCompact.includes(compactQ)) ||
+          (compactQ.length >= 2 && (regCompact.includes(compactQ) || chCompact.includes(compactQ))) ||
           cust.includes(q) ||
           ch.includes(q) ||
           mod.includes(q)
@@ -146,6 +157,29 @@ export function EstimateDashboard({
       })
       .slice(0, 12);
   }, [vehicles, draft.vehicle.vehRegNo]);
+
+  const matchingChassisVehicles = useMemo(() => {
+    const q = draft.vehicle.chassisNo.trim().toLowerCase();
+    if (!q) return vehicles.filter((v) => (v.chassisNo ?? '').trim()).slice(0, 10);
+    const compactQ = q.replace(/[^a-z0-9]+/g, '');
+    return vehicles
+      .filter((v) => {
+        const ch = (v.chassisNo ?? '').toLowerCase();
+        const chCompact = ch.replace(/[^a-z0-9]+/g, '');
+        const reg = v.vehRegNo.toLowerCase();
+        const regCompact = reg.replace(/[^a-z0-9]+/g, '');
+        const cust = v.customerName.toLowerCase();
+        const mod = v.model.toLowerCase();
+        return (
+          ch.includes(q) ||
+          (compactQ.length >= 2 && (chCompact.includes(compactQ) || regCompact.includes(compactQ))) ||
+          reg.includes(q) ||
+          cust.includes(q) ||
+          mod.includes(q)
+        );
+      })
+      .slice(0, 12);
+  }, [vehicles, draft.vehicle.chassisNo]);
 
   const matchingParts = useMemo(() => {
     const raw = partQuery.trim();
@@ -186,7 +220,7 @@ export function EstimateDashboard({
       ...prev,
       vehicle: {
         ...prev.vehicle,
-        vehRegNo: jc.vehRegNo,
+        vehRegNo: jc.vehRegNo || prev.vehicle.vehRegNo,
         customerName: jc.customerName || prev.vehicle.customerName,
         chassisNo: jc.chassisNo || prev.vehicle.chassisNo,
         model: jc.model || prev.vehicle.model,
@@ -195,6 +229,7 @@ export function EstimateDashboard({
       },
     }));
     setVehicleDropdownOpen(false);
+    setChassisDropdownOpen(false);
   };
 
   const handleRefreshRefDate = () => {
@@ -211,17 +246,84 @@ export function EstimateDashboard({
 
   const handlePrint = () => {
     const now = new Date();
+    const nextPrintDate = formatEstimatePrintDate(now);
+    const originalTitle = document.title;
+    const pdfFilename = sanitizeRefFilename(draft.vehicle.refNo);
+
     setDraft((prev) => ({
       ...prev,
       vehicle: {
         ...prev.vehicle,
-        printDate: formatEstimatePrintDate(now),
+        printDate: nextPrintDate,
       },
     }));
-    // Wait one frame for React to paint updated timestamp into print DOM
-    requestAnimationFrame(() => {
+
+    document.title = pdfFilename;
+
+    let restored = false;
+    const restoreTitle = () => {
+      if (restored) return;
+      restored = true;
+      document.title = originalTitle;
+      window.removeEventListener('afterprint', restoreTitle);
+    };
+    window.addEventListener('afterprint', restoreTitle);
+
+    window.setTimeout(() => {
       window.print();
-    });
+      // Fallback restore in case a mobile browser skips afterprint
+      window.setTimeout(restoreTitle, 1500);
+    }, 60);
+  };
+
+  const handleUploadPdf = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    if (file.type && file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+      setPdfNotice({ type: 'err', text: 'Please select a valid PDF file.' });
+      return;
+    }
+
+    setIsImportingPdf(true);
+    setPdfNotice(null);
+    try {
+      const { parseEstimatePdfFile } = await import('../utils/estimatePdfParser');
+      const result = await parseEstimatePdfFile(file, catalog.byCode, draft.branch);
+
+      if (result.warnings.length > 0 && result.partsCount === 0 && result.labourCount === 0) {
+        setPdfNotice({ type: 'err', text: result.warnings[0] });
+        return;
+      }
+
+      setDraft((prev) => ({
+        branch: result.draft.branch || prev.branch,
+        vehicle: {
+          ...prev.vehicle,
+          ...result.draft.vehicle,
+          refNo: result.draft.vehicle.refNo || prev.vehicle.refNo,
+          printDate: result.draft.vehicle.printDate || formatEstimatePrintDate(new Date()),
+        },
+        parts: result.draft.parts,
+        labour: result.draft.labour,
+        remarks: result.draft.remarks,
+        signatory: result.draft.signatory,
+      }));
+      setViewMode('edit');
+      setPartNotice(null);
+      setConfirmReset(false);
+      setPdfNotice({
+        type: 'ok',
+        text: `Loaded ${result.draft.vehicle.refNo || file.name} (${result.partsCount} part${result.partsCount === 1 ? '' : 's'}, ${result.labourCount} labour line${result.labourCount === 1 ? '' : 's'}). You can edit, add/remove items, and save again.`,
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Could not read this PDF file.';
+      setPdfNotice({ type: 'err', text: `Failed to read PDF: ${message}` });
+    } finally {
+      setIsImportingPdf(false);
+    }
   };
 
   const handleResetDraft = () => {
@@ -235,6 +337,7 @@ export function EstimateDashboard({
     setLabourRate('');
     setConfirmReset(false);
     setPartNotice(null);
+    setPdfNotice(null);
     setViewMode('edit');
   };
 
@@ -470,6 +573,28 @@ export function EstimateDashboard({
               </button>
             </div>
 
+            <input
+              ref={pdfInputRef}
+              type="file"
+              accept="application/pdf,.pdf"
+              onChange={(e) => void handleUploadPdf(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => pdfInputRef.current?.click()}
+              disabled={isImportingPdf}
+              title="Upload a saved Estimate PDF to edit and re-save"
+              className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-[#1e40af] bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {isImportingPdf ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              {isImportingPdf ? 'Reading...' : 'Upload PDF'}
+            </button>
+
             {!confirmReset ? (
               <button
                 type="button"
@@ -509,6 +634,26 @@ export function EstimateDashboard({
             </button>
           </div>
         </div>
+
+        {pdfNotice && (
+          <div
+            role="status"
+            className={`mt-3 rounded-lg border px-3.5 py-2.5 text-xs flex items-center justify-between gap-3 ${
+              pdfNotice.type === 'ok'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                : 'border-red-200 bg-red-50 text-red-800'
+            }`}
+          >
+            <span>{pdfNotice.text}</span>
+            <button
+              type="button"
+              onClick={() => setPdfNotice(null)}
+              className="font-semibold underline shrink-0 cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
       </section>
 
       {/* Live Summary KPI Strip */}
@@ -569,85 +714,83 @@ export function EstimateDashboard({
         </section>
       ) : (
         <div className="no-print space-y-4">
-          {/* Step 1: Vehicle & Customer */}
-          <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+          {/* Branch Header Info (always visible, defaults to PTS-A Panchagarh, updated by PDF upload) */}
+          <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm sm:text-base font-semibold text-slate-900">
-                  1. Vehicle &amp; Customer Info
+                  Branch Header (Quotation Top)
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Search a vehicle number to auto-fill Customer, Chassis &amp; Model from All Open JobCard.
+                  Default is PTS-A (Panchagarh). Uploading a PDF updates these fields automatically from that PDF.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setShowBranchEditor((prev) => !prev)}
-                className="inline-flex items-center gap-1 text-xs font-medium text-[#1e40af] hover:text-[#1e3a8a] cursor-pointer"
+                onClick={handleResetBranch}
+                className="text-xs font-medium text-[#1e40af] hover:underline cursor-pointer whitespace-nowrap shrink-0"
               >
-                Branch Header
-                {showBranchEditor ? (
-                  <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-                )}
+                Reset default
               </button>
             </div>
 
-            {showBranchEditor && (
-              <div className="p-3.5 bg-slate-50 rounded-lg space-y-3 border border-slate-200">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-800">
-                    Quotation Header (saved for future estimates)
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleResetBranch}
-                    className="text-xs text-[#1e40af] hover:underline cursor-pointer"
-                  >
-                    Restore default
-                  </button>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-medium text-slate-600">Company Title</span>
-                    <input
-                      type="text"
-                      value={draft.branch.companyTitle}
-                      onChange={(e) => handleUpdateBranch({ companyTitle: e.target.value })}
-                      className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
-                    />
-                  </label>
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-medium text-slate-600">Branch Line</span>
-                    <input
-                      type="text"
-                      value={draft.branch.branchLine}
-                      onChange={(e) => handleUpdateBranch({ branchLine: e.target.value })}
-                      className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
-                    />
-                  </label>
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-medium text-slate-600">Address Line</span>
-                    <input
-                      type="text"
-                      value={draft.branch.addressLine}
-                      onChange={(e) => handleUpdateBranch({ addressLine: e.target.value })}
-                      className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
-                    />
-                  </label>
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-medium text-slate-600">Mobile Line</span>
-                    <input
-                      type="text"
-                      value={draft.branch.mobileLine}
-                      onChange={(e) => handleUpdateBranch({ mobileLine: e.target.value })}
-                      className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
-                    />
-                  </label>
-                </div>
-              </div>
-            )}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+              <label className="block">
+                <span className="block text-xs font-medium text-slate-700 mb-1">Brance Name:</span>
+                <input
+                  type="text"
+                  value={stripBranchPrefix(draft.branch.branchLine)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    handleUpdateBranch({
+                      branchLine: val.trim() ? `Brance Name: ${stripBranchPrefix(val)}` : '',
+                    });
+                  }}
+                  placeholder="PTS-A (Panchagarh)"
+                  className="w-full h-11 md:h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
+                />
+              </label>
+
+              <label className="block">
+                <span className="block text-xs font-medium text-slate-700 mb-1">Address:</span>
+                <input
+                  type="text"
+                  value={draft.branch.addressLine}
+                  onChange={(e) => handleUpdateBranch({ addressLine: e.target.value })}
+                  placeholder="Singpara, Panchagar Sadar, Panchagar"
+                  className="w-full h-11 md:h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
+                />
+              </label>
+
+              <label className="block">
+                <span className="block text-xs font-medium text-slate-700 mb-1">MOBILE:</span>
+                <input
+                  type="text"
+                  inputMode="tel"
+                  value={stripMobilePrefix(draft.branch.mobileLine)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    handleUpdateBranch({
+                      mobileLine: val.trim() ? `MOBILE: ${stripMobilePrefix(val)}` : '',
+                    });
+                  }}
+                  placeholder="01999099610"
+                  className="w-full h-11 md:h-10 px-3 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
+                />
+              </label>
+            </div>
+          </section>
+
+          {/* Step 1: Vehicle & Customer */}
+          <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+            <div>
+              <h2 className="text-sm sm:text-base font-semibold text-slate-900">
+                1. Vehicle &amp; Customer Info
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Search by Vehicle Reg. No or Chassis No to auto-fill details from All Open JobCard.
+              </p>
+            </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
               {/* Vehicle Reg No with Live Autocomplete */}
@@ -744,21 +887,65 @@ export function EstimateDashboard({
                 />
               </label>
 
-              <label className="block">
-                <span className="block text-xs font-medium text-slate-700 mb-1">Chassis No</span>
-                <input
-                  type="text"
-                  value={draft.vehicle.chassisNo}
-                  onChange={(e) =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      vehicle: { ...prev.vehicle, chassisNo: e.target.value },
-                    }))
-                  }
-                  placeholder="Auto-filled from JobCard"
-                  className="w-full h-11 md:h-10 px-3 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
-                />
-              </label>
+              {/* Chassis No with Live Autocomplete */}
+              <div ref={chassisBoxRef} className="relative">
+                <label
+                  htmlFor="estimate-chassis-no"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Chassis No (Auto-lookup)
+                </label>
+                <div className="relative">
+                  <Search
+                    className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="estimate-chassis-no"
+                    type="text"
+                    value={draft.vehicle.chassisNo}
+                    onFocus={() => setChassisDropdownOpen(true)}
+                    onChange={(e) => {
+                      setDraft((prev) => ({
+                        ...prev,
+                        vehicle: { ...prev.vehicle, chassisNo: e.target.value },
+                      }));
+                      setChassisDropdownOpen(true);
+                    }}
+                    placeholder="Type Chassis No e.g. MAT466... or last digits"
+                    autoComplete="off"
+                    className="w-full h-11 md:h-10 pl-9 pr-3 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
+                  />
+                </div>
+                {chassisDropdownOpen && matchingChassisVehicles.length > 0 && (
+                  <div className="absolute z-30 left-0 right-0 mt-1 max-h-64 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg divide-y divide-slate-100">
+                    {matchingChassisVehicles.map((v) => (
+                      <button
+                        key={`ch_${v.chassisNo}_${v.vehRegNo}_${v.jobCardNo}`}
+                        type="button"
+                        onClick={() => handleSelectVehicle(v)}
+                        className="w-full text-left px-3 py-2.5 hover:bg-blue-50 transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold font-mono text-slate-900 truncate">
+                            {v.chassisNo || '—'}
+                          </span>
+                          <span className="text-[11px] font-mono text-slate-400 shrink-0">
+                            {v.jobCardNo}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-700 truncate mt-0.5">
+                          {v.customerName || '—'}
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate">
+                          {v.vehRegNo ? `${v.vehRegNo} · ` : ''}
+                          {v.model || '—'}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               <label className="block">
                 <span className="block text-xs font-medium text-slate-700 mb-1">Model</span>

@@ -4,6 +4,8 @@ import {
   fmtInt,
   fmtSmartDis,
   fmtSmartQty,
+  formatBranchPrintLine,
+  formatMobilePrintLine,
   type ComputedEstimateTotals,
   type EstimateBranchInfo,
   type EstimateLabourLine,
@@ -75,13 +77,13 @@ export function EstimatePrintSheet({
             {branch.companyTitle || 'Nitol Motors Limited(Service)'}
           </div>
           <div className="text-[11px] font-bold text-black">
-            {branch.branchLine || 'Brance Name: PTS-A (Panchagarh)'}
+            {formatBranchPrintLine(branch.branchLine)}
           </div>
           <div className="text-[10.5px] font-bold text-black">
-            {branch.addressLine || 'Singpara, Panchagar Sadar, Panchagar'}
+            {branch.addressLine.trim() || 'Singpara, Panchagar Sadar, Panchagar'}
           </div>
           <div className="text-[10.5px] font-bold text-black">
-            {branch.mobileLine || 'MOBILE: 01999099610'}
+            {formatMobilePrintLine(branch.mobileLine)}
           </div>
         </div>
 

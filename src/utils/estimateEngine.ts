@@ -148,6 +148,24 @@ export const DEFAULT_BRANCH_INFO: EstimateBranchInfo = {
   mobileLine: 'MOBILE: 01999099610',
 };
 
+export function stripBranchPrefix(raw: string): string {
+  return raw.replace(/^\s*branc[eh]\s*name\s*:\s*/i, '').trim();
+}
+
+export function formatBranchPrintLine(raw: string): string {
+  const val = stripBranchPrefix(raw || DEFAULT_BRANCH_INFO.branchLine);
+  return val ? `Brance Name: ${val}` : DEFAULT_BRANCH_INFO.branchLine;
+}
+
+export function stripMobilePrefix(raw: string): string {
+  return raw.replace(/^\s*mobile\s*:\s*/i, '').trim();
+}
+
+export function formatMobilePrintLine(raw: string): string {
+  const val = stripMobilePrefix(raw || DEFAULT_BRANCH_INFO.mobileLine);
+  return val ? `MOBILE: ${val}` : DEFAULT_BRANCH_INFO.mobileLine;
+}
+
 export const DEFAULT_TERMS: string[] = [
   'Quotation Validity: 07(Seven) days from the date of quotation issue.',
   'Delivery Condition: Vehicle should be collected immediately after the repair. Vehicle will be shifted to nearest stock yard if not collected.',
@@ -170,6 +188,16 @@ export function generateEstimateRef(date = new Date()): string {
   const hh = String(date.getHours()).padStart(2, '0');
   const min = String(date.getMinutes()).padStart(2, '0');
   return `Quat./Panchagarh/${yyyy}${mm}${dd}-${hh}${min}`;
+}
+
+export function sanitizeRefFilename(refNo: string): string {
+  const trimmed = refNo.trim();
+  if (!trimmed) return `Estimate-${formatEstimatePrintDate().replace(/[^a-zA-Z0-9-]+/g, '-')}`;
+  return trimmed
+    .replace(/[\/\\:*?"<>|]+/g, '-')
+    .replace(/\s+/g, ' ')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
 }
 
 export function formatEstimatePrintDate(date = new Date()): string {
@@ -732,33 +760,39 @@ export function buildVehicleLookupList(
   parsedOpenJobCards: ParsedOpenJobCards | null
 ): JobCardLookupEntry[] {
   if (!parsedOpenJobCards) return [];
-  const byReg = new Map<string, JobCardLookupEntry>();
+  const byVehicleKey = new Map<string, JobCardLookupEntry>();
 
   for (const jc of parsedOpenJobCards.entries) {
     const reg = jc.vehRegNo.trim();
-    if (!reg) continue;
-    const key = reg.toUpperCase().replace(/[^A-Z0-9]+/g, '');
+    const chassis = (jc.chassisNo ?? '').trim();
+    if (!reg && !chassis) continue;
+
+    const regKey = reg ? `R:${reg.toUpperCase().replace(/[^A-Z0-9]+/g, '')}` : '';
+    const chKey = chassis ? `C:${chassis.toUpperCase().replace(/[^A-Z0-9]+/g, '')}` : '';
+    const key = regKey || chKey;
     if (!key) continue;
 
-    const existing = byReg.get(key);
+    const existing = byVehicleKey.get(key);
     if (!existing) {
-      byReg.set(key, jc);
+      byVehicleKey.set(key, jc);
       continue;
     }
 
-    // Prefer the latest job card date or one that has chassis/customer populated
+    // Prefer the latest job card date while backfilling missing fields
     const existingIso = existing.isoDate ?? '';
     const currIso = jc.isoDate ?? '';
     if (currIso > existingIso) {
-      byReg.set(key, {
+      byVehicleKey.set(key, {
         ...jc,
+        vehRegNo: jc.vehRegNo || existing.vehRegNo,
         customerName: jc.customerName || existing.customerName,
         chassisNo: jc.chassisNo || existing.chassisNo,
         model: jc.model || existing.model,
       });
     } else if (currIso === existingIso) {
-      byReg.set(key, {
+      byVehicleKey.set(key, {
         ...existing,
+        vehRegNo: existing.vehRegNo || jc.vehRegNo,
         customerName: existing.customerName || jc.customerName,
         chassisNo: existing.chassisNo || jc.chassisNo,
         model: existing.model || jc.model,
@@ -766,7 +800,9 @@ export function buildVehicleLookupList(
     }
   }
 
-  return Array.from(byReg.values()).sort((a, b) => (b.isoDate ?? '').localeCompare(a.isoDate ?? ''));
+  return Array.from(byVehicleKey.values()).sort((a, b) =>
+    (b.isoDate ?? '').localeCompare(a.isoDate ?? '')
+  );
 }
 
 export interface ComputedEstimateTotals {
