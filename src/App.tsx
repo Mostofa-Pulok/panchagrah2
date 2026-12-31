@@ -91,6 +91,11 @@ import {
 } from './utils/estimateEngine';
 import { FloatingChatWidget } from './components/FloatingChatWidget';
 import { SignedOutScreen } from './components/SignedOutScreen';
+import {
+  PasswordGateScreen,
+  getMsUntilNextMidnight,
+  isDailyAccessUnlocked,
+} from './components/PasswordGateScreen';
 import { DeclarationTable } from './components/DeclarationTable';
 import { BreakdownCharts } from './components/BreakdownCharts';
 import { IssueRecordsView } from './components/IssueRecordsView';
@@ -194,6 +199,11 @@ export default function App() {
     nonce: number;
   } | null>(null);
   const autoFollowEndDateRef = useRef(true);
+
+  // Daily browser password gate (resets every midnight at 12:00 AM)
+  const [isAccessUnlocked, setIsAccessUnlocked] = useState<boolean>(() =>
+    isDailyAccessUnlocked()
+  );
 
   // Direct Google Sheets (Apps Script) payload & loading state
   const [isInitializing, setIsInitializing] = useState(true);
@@ -485,38 +495,82 @@ export default function App() {
     [parsePayloadIntoState]
   );
 
-  // Boot: restore instant IndexedDB cache if matching URL, then auto-fetch live from Apps Script
+  // Auto-lock right at 12:00 AM midnight local time or when returning on a new day
   useEffect(() => {
+    if (!isAccessUnlocked) return;
+
+    const verifyStillUnlocked = () => {
+      if (!isDailyAccessUnlocked()) {
+        setIsAccessUnlocked(false);
+      }
+    };
+
+    const timerId = window.setTimeout(verifyStillUnlocked, getMsUntilNextMidnight());
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        verifyStillUnlocked();
+      }
+    };
+    const handleFocus = () => verifyStillUnlocked();
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocus);
+
+    return () => {
+      window.clearTimeout(timerId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [isAccessUnlocked]);
+
+  // Boot: on every fresh load / force reload / browser open, fetch live data from Google Sheets
+  // first (replacing stale cached data). Fall back to IndexedDB cache only if the fetch fails offline.
+  useEffect(() => {
+    if (!isAccessUnlocked) return;
+
     let active = true;
     const boot = async () => {
-      const targetUrl = settings.appsScriptUrl;
-      const cached = await loadCachedSheetPayload();
-      if (!active) return;
+      const targetUrl = settingsRef.current.appsScriptUrl;
+      const currentSettings = settingsRef.current;
 
-      if (cached && (!targetUrl || cached.apiUrl === targetUrl)) {
-        lastSignatureRef.current = computePayloadSignature(cached.tabs);
-        knownVersionRef.current = cached.version ?? null;
-        setRawPayload(cached);
-        parsePayloadIntoState(cached, settings);
-        setIsInitializing(false);
-        if (targetUrl) {
-          void loadFromAppsScript(targetUrl, settings, { silent: true });
+      if (targetUrl) {
+        knownVersionRef.current = null;
+        lastSignatureRef.current = null;
+        const ok = await loadFromAppsScript(targetUrl, currentSettings);
+        if (!active) return;
+
+        if (!ok) {
+          const cached = await loadCachedSheetPayload();
+          if (!active) return;
+          if (cached && cached.apiUrl === targetUrl) {
+            lastSignatureRef.current = computePayloadSignature(cached.tabs);
+            knownVersionRef.current = cached.version ?? null;
+            setRawPayload(cached);
+            parsePayloadIntoState(cached, currentSettings);
+            setSheetError(null);
+          }
         }
+        setIsInitializing(false);
         return;
       }
 
-      if (targetUrl) {
-        await loadFromAppsScript(targetUrl, settings);
+      const cached = await loadCachedSheetPayload();
+      if (!active) return;
+      if (cached) {
+        lastSignatureRef.current = computePayloadSignature(cached.tabs);
+        knownVersionRef.current = cached.version ?? null;
+        setRawPayload(cached);
+        parsePayloadIntoState(cached, currentSettings);
       }
-      if (active) setIsInitializing(false);
+      setIsInitializing(false);
     };
     void boot();
     return () => {
       active = false;
     };
-    // Run once on initial mount
+    // Trigger on initial unlocked mount (and right after unlocking)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [isAccessUnlocked]);
 
   // Keep live settings ref for background auto-sync without resetting intervals
   const settingsRef = useRef(settings);
@@ -526,6 +580,7 @@ export default function App() {
 
   // Automatic silent background sync whenever the Google Sheet changes
   useEffect(() => {
+    if (!isAccessUnlocked) return;
     const apiUrl = settings.appsScriptUrl;
     if (!apiUrl) return;
 
@@ -591,7 +646,7 @@ export default function App() {
       window.removeEventListener('focus', handleFocus);
       window.removeEventListener('online', handleOnline);
     };
-  }, [settings.appsScriptUrl, loadFromAppsScript]);
+  }, [isAccessUnlocked, settings.appsScriptUrl, loadFromAppsScript]);
 
   const handleConnectApiUrl = async (apiUrl: string) => {
     setSettings((prev) => ({ ...prev, appsScriptUrl: apiUrl }));
@@ -967,6 +1022,18 @@ export default function App() {
   );
   const isBootReady = !isInitializing && (!settings.appsScriptUrl || hasAnyData || !isLoadingSheet);
   const hasSheetData = Boolean(report && parsedItems && parsedIssues);
+
+  if (!isAccessUnlocked) {
+    return (
+      <PasswordGateScreen
+        onUnlocked={() => {
+          setIsInitializing(true);
+          setShowBootSplash(true);
+          setIsAccessUnlocked(true);
+        }}
+      />
+    );
+  }
 
   return (
     <>
