@@ -1127,6 +1127,110 @@ export function buildEstimateCatalog(
   return { entries, byCode };
 }
 
+const PLACEHOLDER_VEH_TOKENS = new Set([
+  'NA',
+  'NIL',
+  'NONE',
+  'NEW',
+  'ONTEST',
+  'UNREG',
+  'UNREGISTERED',
+  'UR',
+  'TEMP',
+  'TBA',
+  'PENDING',
+  'WITHOUTNO',
+  'NONUMBER',
+  'CHASSIS',
+  'CHASIS',
+  'UNKNOWN',
+]);
+
+/**
+ * Normalizes Bangladesh vehicle registration plates so abbreviated and full forms match:
+ * e.g. "DHAKA METRO-U-11-5714" <-> "DM-U-11-5714", "KUSHTIA- MA 11-0147" <-> "KUSHTIA MA 11-0147".
+ */
+export function normalizeVehRegSearchKey(raw: string | undefined): string {
+  if (!raw) return '';
+  let s = raw.trim().toUpperCase();
+  if (!s) return '';
+
+  // Normalize metro prefixes to canonical short keys before stripping punctuation
+  s = s
+    .replace(/\bDHAKA[\s.-]*METRO(?:POLITAN)?\b/g, 'DM')
+    .replace(/\bD[\s.]+M(?:\b|\.)/g, 'DM')
+    .replace(/\b(?:CHATTO(?:GRAM)?|CHITTAGONG)[\s.-]*METRO(?:POLITAN)?\b/g, 'CM')
+    .replace(/\bSYLHET[\s.-]*METRO(?:POLITAN)?\b/g, 'SM')
+    .replace(/\bRAJSHAHI[\s.-]*METRO(?:POLITAN)?\b/g, 'RM')
+    .replace(/\bKHULNA[\s.-]*METRO(?:POLITAN)?\b/g, 'KM')
+    .replace(/\bBARI[SH]?AL[\s.-]*METRO(?:POLITAN)?\b/g, 'BM')
+    .replace(/\bRANGPUR[\s.-]*METRO(?:POLITAN)?\b/g, 'RPM')
+    .replace(/\bGAZIPUR[\s.-]*METRO(?:POLITAN)?\b/g, 'GM');
+
+  return s.replace(/[^A-Z0-9]+/g, '');
+}
+
+/**
+ * Validates Veh. Reg. No (Col G) patterns for Estimate lookup:
+ * - DHAKA METRO-U-11-5714 / DM-U-11-5714
+ * - DHAKA METRO-GA-37-9912 / DM-GA-37-9912
+ * - KUSHTIA- MA 11-0147 / KUSHTIA MA 11-0147
+ * - OTC-XX-XXXX-XXXX
+ */
+export function isValidEstimateVehReg(raw: string | undefined): boolean {
+  const s = (raw ?? '').trim().toUpperCase();
+  if (!s) return false;
+  const compact = s.replace(/[^A-Z0-9]/g, '');
+  if (!compact || PLACEHOLDER_VEH_TOKENS.has(compact)) return false;
+
+  // OTC placeholder vehicle codes (e.g. OTC-XX-XXXX-XXXX)
+  if (/^OTC[\s-]+[A-Z0-9]{1,8}(?:[\s-]+[A-Z0-9]{1,8})+$/.test(s)) {
+    return true;
+  }
+
+  // BD Registration formats: <Region/Abbrev>[- ]<Series 1-4 letters>[- ]<1-2 digits>[- ]<3-5 digits>
+  // Matches DHAKA METRO-U-11-5714, DM-U-11-5714, DHAKA METRO-GA-37-9912, DM-GA-37-9912,
+  // KUSHTIA- MA 11-0147, KUSHTIA MA 11-0147, etc.
+  if (/^[A-Z][A-Z.\s-]{0,28}?[\s-]+[A-Z]{1,4}[\s-]*\d{1,2}[\s-]+\d{3,5}$/.test(s)) {
+    return true;
+  }
+
+  // Variant with combined digits: e.g. DHAKA METRO-TA-129681 or DM-TA129681
+  if (/^[A-Z][A-Z.\s-]{0,28}?[\s-]+[A-Z]{1,4}[\s-]*\d{5,7}$/.test(s)) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Validates Chassis No (Col J) patterns for Estimate lookup:
+ * - Standard alphanumeric VIN / chassis numbers (e.g. 416472D5R700595, MAT445235HZR29564)
+ * - CHASSIS-XXX-XXXXX pattern
+ */
+export function isValidEstimateChassisNo(raw: string | undefined): boolean {
+  const s = (raw ?? '').trim().toUpperCase();
+  if (!s) return false;
+  const compact = s.replace(/[^A-Z0-9]/g, '');
+  if (!compact || PLACEHOLDER_VEH_TOKENS.has(compact)) return false;
+
+  // Explicit CHASSIS-... pattern (e.g. CHASSIS-XXX-XXXXX)
+  if (/^CHAS+IS[\s-]+[A-Z0-9]+(?:[\s-]+[A-Z0-9]+)*$/.test(s)) {
+    return compact.length >= 9;
+  }
+
+  // Reject BD mobile numbers accidentally typed in chassis column
+  if (/^01\d{9}$/.test(compact)) return false;
+
+  // Standard VIN / chassis alphanumeric string (10..20 chars, >= 5 digits, no spaces)
+  if (/^[A-Z0-9-]{10,22}$/.test(s) && compact.length >= 10 && compact.length <= 20) {
+    const digitCount = (compact.match(/\d/g) ?? []).length;
+    if (digitCount >= 5) return true;
+  }
+
+  return false;
+}
+
 export function buildVehicleLookupList(
   parsedOpenJobCards: ParsedOpenJobCards | null
 ): JobCardLookupEntry[] {
@@ -1134,12 +1238,23 @@ export function buildVehicleLookupList(
   const byVehicleKey = new Map<string, JobCardLookupEntry>();
 
   for (const jc of parsedOpenJobCards.entries) {
+    const normalizedModel = (jc.model ?? '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '');
+    if (normalizedModel === 'ALT4000') continue;
+
     const reg = jc.vehRegNo.trim();
     const chassis = (jc.chassisNo ?? '').trim();
-    if (!reg && !chassis) continue;
+    const regCompact = reg.toUpperCase().replace(/[^A-Z0-9]+/g, '');
+    const chCompact = chassis.toUpperCase().replace(/[^A-Z0-9]+/g, '');
 
-    const regKey = reg ? `R:${reg.toUpperCase().replace(/[^A-Z0-9]+/g, '')}` : '';
-    const chKey = chassis ? `C:${chassis.toUpperCase().replace(/[^A-Z0-9]+/g, '')}` : '';
+    const hasValidReg = isValidEstimateVehReg(reg) && (!chCompact || regCompact !== chCompact);
+    const hasValidChassis = isValidEstimateChassisNo(chassis);
+    if (!hasValidReg && !hasValidChassis) continue;
+
+    const regKey = hasValidReg ? `R:${normalizeVehRegSearchKey(reg)}` : '';
+    const chKey = hasValidChassis ? `C:${chCompact}` : '';
     const key = regKey || chKey;
     if (!key) continue;
 
@@ -1149,23 +1264,36 @@ export function buildVehicleLookupList(
       continue;
     }
 
+    const existingHasValidReg = isValidEstimateVehReg(existing.vehRegNo);
+    const pickBetterReg = (primary: string, fallback: string): string => {
+      if (isValidEstimateVehReg(primary) && !isValidEstimateVehReg(fallback)) return primary;
+      if (!isValidEstimateVehReg(primary) && isValidEstimateVehReg(fallback)) return fallback;
+      // Prefer fuller metro label (e.g. "DHAKA METRO-U-11-5714" over "DM-U-11-5714")
+      if (primary.length >= fallback.length) return primary;
+      return fallback;
+    };
+
     // Prefer the latest job card date while backfilling missing fields
     const existingIso = existing.isoDate ?? '';
     const currIso = jc.isoDate ?? '';
     if (currIso > existingIso) {
       byVehicleKey.set(key, {
         ...jc,
-        vehRegNo: jc.vehRegNo || existing.vehRegNo,
+        vehRegNo: pickBetterReg(jc.vehRegNo, existing.vehRegNo),
         customerName: jc.customerName || existing.customerName,
-        chassisNo: jc.chassisNo || existing.chassisNo,
+        chassisNo: hasValidChassis ? jc.chassisNo : existing.chassisNo || jc.chassisNo,
         model: jc.model || existing.model,
       });
     } else if (currIso === existingIso) {
       byVehicleKey.set(key, {
         ...existing,
-        vehRegNo: existing.vehRegNo || jc.vehRegNo,
+        vehRegNo: existingHasValidReg
+          ? pickBetterReg(existing.vehRegNo, jc.vehRegNo)
+          : jc.vehRegNo || existing.vehRegNo,
         customerName: existing.customerName || jc.customerName,
-        chassisNo: existing.chassisNo || jc.chassisNo,
+        chassisNo: isValidEstimateChassisNo(existing.chassisNo)
+          ? existing.chassisNo
+          : jc.chassisNo || existing.chassisNo,
         model: existing.model || jc.model,
       });
     }

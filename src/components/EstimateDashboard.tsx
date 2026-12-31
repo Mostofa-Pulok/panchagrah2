@@ -35,7 +35,10 @@ import {
   formatEstimatePrintDate,
   generateEstimateRef,
   getVatLabel,
+  isValidEstimateChassisNo,
+  isValidEstimateVehReg,
   loadEstimateDraft,
+  normalizeVehRegSearchKey,
   saveBranchInfo,
   saveEstimateDraft,
   searchEstimateCatalogGrouped,
@@ -177,18 +180,25 @@ export function EstimateDashboard({
 
   const matchingVehicles = useMemo(() => {
     const q = draft.vehicle.vehRegNo.trim().toLowerCase();
-    if (!q) return vehicles.filter((v) => v.vehRegNo.trim()).slice(0, 10);
+    if (!q) {
+      return vehicles
+        .filter((v) => isValidEstimateVehReg(v.vehRegNo))
+        .slice(0, 10);
+    }
     const compactQ = q.replace(/[^a-z0-9]+/g, '');
+    const metroKeyQ = normalizeVehRegSearchKey(draft.vehicle.vehRegNo);
     return vehicles
       .filter((v) => {
         const reg = v.vehRegNo.toLowerCase();
         const regCompact = reg.replace(/[^a-z0-9]+/g, '');
+        const regMetroKey = normalizeVehRegSearchKey(v.vehRegNo);
         const cust = v.customerName.toLowerCase();
         const ch = (v.chassisNo ?? '').toLowerCase();
         const chCompact = ch.replace(/[^a-z0-9]+/g, '');
         const mod = v.model.toLowerCase();
         return (
           reg.includes(q) ||
+          (metroKeyQ.length >= 2 && regMetroKey.includes(metroKeyQ)) ||
           (compactQ.length >= 2 && (regCompact.includes(compactQ) || chCompact.includes(compactQ))) ||
           cust.includes(q) ||
           ch.includes(q) ||
@@ -200,19 +210,26 @@ export function EstimateDashboard({
 
   const matchingChassisVehicles = useMemo(() => {
     const q = draft.vehicle.chassisNo.trim().toLowerCase();
-    if (!q) return vehicles.filter((v) => (v.chassisNo ?? '').trim()).slice(0, 10);
+    if (!q) {
+      return vehicles
+        .filter((v) => isValidEstimateChassisNo(v.chassisNo))
+        .slice(0, 10);
+    }
     const compactQ = q.replace(/[^a-z0-9]+/g, '');
+    const metroKeyQ = normalizeVehRegSearchKey(draft.vehicle.chassisNo);
     return vehicles
       .filter((v) => {
         const ch = (v.chassisNo ?? '').toLowerCase();
         const chCompact = ch.replace(/[^a-z0-9]+/g, '');
         const reg = v.vehRegNo.toLowerCase();
         const regCompact = reg.replace(/[^a-z0-9]+/g, '');
+        const regMetroKey = normalizeVehRegSearchKey(v.vehRegNo);
         const cust = v.customerName.toLowerCase();
         const mod = v.model.toLowerCase();
         return (
           ch.includes(q) ||
           (compactQ.length >= 2 && (chCompact.includes(compactQ) || regCompact.includes(compactQ))) ||
+          (metroKeyQ.length >= 2 && regMetroKey.includes(metroKeyQ)) ||
           reg.includes(q) ||
           cust.includes(q) ||
           mod.includes(q)
@@ -929,7 +946,7 @@ export function EstimateDashboard({
                       }));
                       setVehicleDropdownOpen(true);
                     }}
-                    placeholder="Type e.g. 9681 or TA-12..."
+                    placeholder="e.g. DM-U-11-5714, DHAKA METRO-GA-37-9912..."
                     autoComplete="off"
                     className="w-full h-11 md:h-10 pl-9 pr-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
                   />
