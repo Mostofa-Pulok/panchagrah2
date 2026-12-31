@@ -24,6 +24,8 @@ interface SheetSetupPanelProps {
   revenueHeaderStatus?: HeaderMatchStatus | null;
   grvHeaderStatus?: HeaderMatchStatus | null;
   alternativeCodeHeaderStatus?: HeaderMatchStatus | null;
+  tongiStockHeaderStatus?: HeaderMatchStatus | null;
+  tongiOpenJobCardHeaderStatus?: HeaderMatchStatus | null;
   currentStockMeta?: { stockUpdatedAt: string; warehouseUpdatedAt: string } | null;
   lookupDiagnostics: ComputedReport['lookupDiagnostics'] | null;
   isLoading: boolean;
@@ -45,6 +47,8 @@ export function SheetSetupPanel({
   revenueHeaderStatus,
   grvHeaderStatus,
   alternativeCodeHeaderStatus,
+  tongiStockHeaderStatus,
+  tongiOpenJobCardHeaderStatus,
   currentStockMeta,
   lookupDiagnostics,
   isLoading,
@@ -65,6 +69,10 @@ export function SheetSetupPanel({
   const [revenueReportTab, setRevenueReportTab] = useState(settings.revenueReportTab ?? '');
   const [grvReceiptTab, setGrvReceiptTab] = useState(settings.grvReceiptTab ?? '');
   const [alternativeCodeTab, setAlternativeCodeTab] = useState(settings.alternativeCodeTab ?? '');
+  const [tongiStockTab, setTongiStockTab] = useState(settings.tongiStockTab ?? '');
+  const [tongiOpenJobCardTab, setTongiOpenJobCardTab] = useState(
+    settings.tongiOpenJobCardTab ?? ''
+  );
   const [localError, setLocalError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -82,6 +90,8 @@ export function SheetSetupPanel({
     setRevenueReportTab(settings.revenueReportTab ?? '');
     setGrvReceiptTab(settings.grvReceiptTab ?? '');
     setAlternativeCodeTab(settings.alternativeCodeTab ?? '');
+    setTongiStockTab(settings.tongiStockTab ?? '');
+    setTongiOpenJobCardTab(settings.tongiOpenJobCardTab ?? '');
   }, [settings]);
 
   const handleLoadSheet = async (e: React.FormEvent) => {
@@ -109,6 +119,8 @@ export function SheetSetupPanel({
       revenueReportTab,
       grvReceiptTab,
       alternativeCodeTab,
+      tongiStockTab,
+      tongiOpenJobCardTab,
       workshopName: workshopName.trim() || 'PTS Panchagrah',
     });
   };
@@ -431,7 +443,61 @@ export function SheetSetupPanel({
                   onChange={(e) => setAlternativeCodeTab(e.target.value)}
                   className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
                 >
-                  <option value="">None (fallback to Current Stock)</option>
+                  <option value="">None (fallback to Branch Stock)</option>
+                  {metadata.sheetNames.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="tongi-stock-tab-select"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  Tongi_Stock Tab (Estimate Tongi)
+                  {tongiStockHeaderStatus && (
+                    <span className="ml-1.5 font-mono text-[11px] font-normal text-slate-500">
+                      · {tongiStockHeaderStatus.rowCount} F/L rows
+                    </span>
+                  )}
+                </label>
+                <select
+                  id="tongi-stock-tab-select"
+                  value={tongiStockTab}
+                  onChange={(e) => setTongiStockTab(e.target.value)}
+                  className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
+                >
+                  <option value="">None (optional · for PTS-A Tongi)</option>
+                  {metadata.sheetNames.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="tongi-open-jobcard-tab-select"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  All Open JobCard (Tongi) Tab
+                  {tongiOpenJobCardHeaderStatus && (
+                    <span className="ml-1.5 font-mono text-[11px] font-normal text-slate-500">
+                      · {tongiOpenJobCardHeaderStatus.rowCount} rows
+                    </span>
+                  )}
+                </label>
+                <select
+                  id="tongi-open-jobcard-tab-select"
+                  value={tongiOpenJobCardTab}
+                  onChange={(e) => setTongiOpenJobCardTab(e.target.value)}
+                  className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
+                >
+                  <option value="">None (optional · for PTS-A Tongi)</option>
                   {metadata.sheetNames.map((name) => (
                     <option key={name} value={name}>
                       {name}
@@ -596,6 +662,8 @@ export function SheetSetupPanel({
               { label: 'Current Stock', status: currentStockHeaderStatus },
               { label: 'Revenue Report', status: revenueHeaderStatus },
               { label: 'Alternative Code', status: alternativeCodeHeaderStatus },
+              { label: 'Tongi_Stock (Estimate F/L)', status: tongiStockHeaderStatus },
+              { label: 'All Open JobCard (Tongi)', status: tongiOpenJobCardHeaderStatus },
             ].map(({ label, status }) =>
               status ? (
                 <div key={label} className="space-y-2">

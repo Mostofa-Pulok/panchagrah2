@@ -11,16 +11,25 @@ export interface AlternativeCodeEntry {
   group: string;
   type: string;
   fastLocal: string;
-  ptsPrice: number; // Col Q (incl. VAT)
-  offerPrice: number; // Col T (incl. VAT)
+  ptsPrice: number; // Col Q (Alt Code) or Col E (Branch Stock), incl. VAT
+  offerPrice: number; // Col T (Alt Code) or Col M (Branch Stock F-only), incl. VAT
   mrp: number;
   activePriceInclVat: number;
   offerStatus: 'Offer' | 'No Offer';
-  source: 'alternative_code' | 'current_stock' | 'manual';
+  source: 'branch_stock' | 'alternative_code' | 'current_stock' | 'manual';
+  sourceTab?: string;
+  flType?: 'F' | 'L' | '';
+  stockQty?: number;
   isLubricant: boolean;
   vatRate: number; // 0.15 or 0.075
   unitType: EstimateUnitType;
   itemGroup: EstimateItemGroup;
+}
+
+export interface ParsedBranchEstimateStock {
+  tabName: string;
+  entries: AlternativeCodeEntry[];
+  headerStatus: HeaderMatchStatus;
 }
 
 export interface ParsedAlternativeCode {
@@ -77,7 +86,7 @@ export interface EstimatePartLine {
   offerPriceInclVat: number;
   vatRate: number; // 0.15 (F-type / Lubricants) or 0.075 (L-type)
   discountPct: number; // Optional line discount %, default 0
-  priceSource: 'alternative_code' | 'current_stock' | 'manual';
+  priceSource: 'branch_stock' | 'alternative_code' | 'current_stock' | 'manual';
   isLubricant: boolean;
   rawType: string;
 }
@@ -141,11 +150,55 @@ export interface EstimateDraftState {
   signatory: EstimateSignatory;
 }
 
+export type EstimateBranchPresetKey = 'panchagarh' | 'tongi';
+
+export interface EstimateBranchPreset {
+  key: EstimateBranchPresetKey;
+  label: string;
+  companyTitle: string;
+  branchLine: string;
+  addressLine: string;
+  mobileLine: string;
+  stockSourceLabel: 'Current Stock' | 'Tongi_Stock';
+  jobCardSourceLabel: 'All Open JobCard' | 'All Open JobCard (Tongi)';
+  refBranchSegment: 'Panchagarh' | 'Tongi';
+}
+
+export const ESTIMATE_BRANCH_PRESETS: Record<EstimateBranchPresetKey, EstimateBranchPreset> = {
+  panchagarh: {
+    key: 'panchagarh',
+    label: 'PTS-A (Panchagarh)',
+    companyTitle: 'Nitol Motors Limited(Service)',
+    branchLine: 'Brance Name: PTS-A (Panchagarh)',
+    addressLine: 'Singpara, Panchagar Sadar, Panchagar',
+    mobileLine: 'MOBILE: 01999099610',
+    stockSourceLabel: 'Current Stock',
+    jobCardSourceLabel: 'All Open JobCard',
+    refBranchSegment: 'Panchagarh',
+  },
+  tongi: {
+    key: 'tongi',
+    label: 'PTS-A (Tongi)',
+    companyTitle: 'Nitol Motors Limited(Service)',
+    branchLine: 'Brance Name: PTS-A (Tongi)',
+    addressLine: '100 Tongi Industrial Area, Gazipur',
+    mobileLine: 'MOBILE: 9801168, 9810744, 9813207',
+    stockSourceLabel: 'Tongi_Stock',
+    jobCardSourceLabel: 'All Open JobCard (Tongi)',
+    refBranchSegment: 'Tongi',
+  },
+};
+
+export function detectBranchPresetKey(branchLine: string): EstimateBranchPresetKey {
+  if (/tongi/i.test(branchLine)) return 'tongi';
+  return 'panchagarh';
+}
+
 export const DEFAULT_BRANCH_INFO: EstimateBranchInfo = {
-  companyTitle: 'Nitol Motors Limited(Service)',
-  branchLine: 'Brance Name: PTS-A (Panchagarh)',
-  addressLine: 'Singpara, Panchagar Sadar, Panchagar',
-  mobileLine: 'MOBILE: 01999099610',
+  companyTitle: ESTIMATE_BRANCH_PRESETS.panchagarh.companyTitle,
+  branchLine: ESTIMATE_BRANCH_PRESETS.panchagarh.branchLine,
+  addressLine: ESTIMATE_BRANCH_PRESETS.panchagarh.addressLine,
+  mobileLine: ESTIMATE_BRANCH_PRESETS.panchagarh.mobileLine,
 };
 
 export function stripBranchPrefix(raw: string): string {
@@ -181,13 +234,30 @@ const ESTIMATE_BRANCH_KEY = 'nitol_estimate_branch_v1';
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-export function generateEstimateRef(date = new Date()): string {
+export function generateEstimateRef(
+  date = new Date(),
+  branchKey: EstimateBranchPresetKey = 'panchagarh'
+): string {
   const yyyy = date.getFullYear();
   const mm = String(date.getMonth() + 1).padStart(2, '0');
   const dd = String(date.getDate()).padStart(2, '0');
   const hh = String(date.getHours()).padStart(2, '0');
   const min = String(date.getMinutes()).padStart(2, '0');
-  return `Quat./Panchagarh/${yyyy}${mm}${dd}-${hh}${min}`;
+  const segment = ESTIMATE_BRANCH_PRESETS[branchKey].refBranchSegment;
+  return `Quat./${segment}/${yyyy}${mm}${dd}-${hh}${min}`;
+}
+
+export function syncRefNoForBranch(
+  currentRefNo: string,
+  branchKey: EstimateBranchPresetKey
+): string {
+  const segment = ESTIMATE_BRANCH_PRESETS[branchKey].refBranchSegment;
+  const trimmed = currentRefNo.trim();
+  if (!trimmed) return generateEstimateRef(new Date(), branchKey);
+  if (/^Quat\.?\/[^/]+\//i.test(trimmed)) {
+    return trimmed.replace(/^Quat\.?\/[^/]+\//i, `Quat./${segment}/`);
+  }
+  return generateEstimateRef(new Date(), branchKey);
 }
 
 export function sanitizeRefFilename(refNo: string): string {
@@ -198,6 +268,20 @@ export function sanitizeRefFilename(refNo: string): string {
     .replace(/\s+/g, ' ')
     .replace(/-+/g, '-')
     .replace(/^-|-$/g, '');
+}
+
+export function buildEstimatePdfFilename(
+  refNo: string,
+  model?: string,
+  vehRegNo?: string
+): string {
+  const baseRef = sanitizeRefFilename(refNo);
+  const parts = [baseRef];
+  const cleanModel = (model ?? '').trim();
+  const cleanReg = (vehRegNo ?? '').trim();
+  if (cleanModel) parts.push(cleanModel);
+  if (cleanReg) parts.push(cleanReg);
+  return sanitizeRefFilename(parts.join(' '));
 }
 
 export function formatEstimatePrintDate(date = new Date()): string {
@@ -237,15 +321,17 @@ export function saveBranchInfo(branch: EstimateBranchInfo): void {
 
 export function createEmptyDraft(): EstimateDraftState {
   const now = new Date();
+  const branch = loadSavedBranchInfo();
+  const branchKey = detectBranchPresetKey(branch.branchLine);
   return {
-    branch: loadSavedBranchInfo(),
+    branch,
     vehicle: {
       vehRegNo: '',
       customerName: '',
       address: '',
       chassisNo: '',
       model: '',
-      refNo: generateEstimateRef(now),
+      refNo: generateEstimateRef(now, branchKey),
       printDate: formatEstimatePrintDate(now),
     },
     parts: [],
@@ -675,6 +761,291 @@ export function parseAlternativeCodeTab(
       rowCount: entries.length,
       missingColumns,
     },
+  };
+}
+
+/**
+ * Parses Branch Stock tabs ("Current Stock" for Panchagarh, "Tongi_Stock" for Tongi)
+ * strictly for Estimate Spare Parts sourcing:
+ * - Column E (index 4): PTS Price (incl. VAT)
+ * - Column G (index 6): F/L -> ONLY keep rows with 'F' or 'L' (skip everything else)
+ * - Column M (index 12): Offer Price (incl. VAT) -> ONLY applied to 'F' items!
+ *   'L' items ALWAYS use Col E (PTS Price) with offerStatus = 'No Offer'.
+ * - Keeps separate entries for the same Item Code when both 'F' and 'L' rows exist.
+ */
+export function parseBranchStockForEstimate(
+  rows: string[][],
+  tabName: string,
+  parsedIssues?: ParsedIssueReport | null
+): ParsedBranchEstimateStock {
+  if (rows.length === 0) {
+    return {
+      tabName,
+      entries: [],
+      headerStatus: {
+        tabName,
+        headers: [],
+        rowCount: 0,
+        missingColumns: ['Itemcode', 'Col E (PTS Price)', 'Col G (F/L)'],
+      },
+    };
+  }
+
+  // Detect header row (handles both Row 1 and Row 2 header layouts)
+  let headerIdx = 0;
+  let bestScore = -1;
+  const scanLimit = Math.min(rows.length, 6);
+  for (let i = 0; i < scanLimit; i++) {
+    const cells = (rows[i] || []).map(normalizeHeader);
+    let score = 0;
+    for (const token of [
+      'itemcode',
+      'item code',
+      'part no',
+      'discription',
+      'description',
+      'mrp',
+      'f l',
+      'fl',
+      'qty',
+      'group',
+      'pts',
+      'offer',
+    ]) {
+      if (cells.some((c) => c === token || c.includes(token))) score += 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      headerIdx = i;
+    }
+  }
+
+  const headers = rows[headerIdx] || [];
+  const dataRows = rows.slice(headerIdx + 1);
+
+  const itemCodeIdx = findHeaderIdx(headers, [
+    'Itemcode',
+    'Item Code',
+    'Part Code',
+    'Part No',
+    'Material Code',
+  ]);
+  const altCodeIdx = findHeaderIdx(headers, [
+    'Alternator ItemCode',
+    'Alternative Code',
+    'Alternate ItemCode',
+    'Alt ItemCode',
+    'Alt Code',
+  ]);
+  const descIdx = findHeaderIdx(headers, ['Discription', 'Description', 'Desc', 'Part Name']);
+  const groupIdx = findHeaderIdx(headers, ['Group', 'Item Group', 'Part Group']);
+  const typeIdx = findHeaderIdx(headers, ['Type', 'Part Type', 'Purchase Type']);
+  const qtyIdx = findHeaderIdx(headers, ['Qty', 'Quantity', 'Current Stock', 'Stock Qty', 'Stock']);
+  const mrpIdx = findHeaderIdx(headers, ['MRP', 'M.R.P.', 'MRP Price']);
+
+  // Exact column positions specified by user
+  const COL_E_IDX = 4;  // PTS Price (incl. VAT)
+  const COL_G_IDX = 6;  // F/L ('F' or 'L' only)
+  const COL_M_IDX = 12; // Offer Price (incl. VAT, used for 'F' items ONLY)
+
+  const resolvedItemCol = itemCodeIdx !== -1 ? itemCodeIdx : 1; // fallback Col B
+  const resolvedDescCol = descIdx !== -1 ? descIdx : 3;         // fallback Col D
+  const resolvedQtyCol = qtyIdx !== -1 ? qtyIdx : 7;            // fallback Col H
+
+  const issueGroupByCode = new Map<string, string>();
+  if (parsedIssues) {
+    for (const row of parsedIssues.rawRows) {
+      if (row.normalizedCode && row.group && !issueGroupByCode.has(row.normalizedCode)) {
+        issueGroupByCode.set(row.normalizedCode, row.group);
+      }
+    }
+  }
+
+  const entries: AlternativeCodeEntry[] = [];
+  const byCodeAndFl = new Map<string, AlternativeCodeEntry>();
+
+  for (let i = 0; i < dataRows.length; i++) {
+    const r = dataRows[i] || [];
+    const rawFl = (r[COL_G_IDX] ?? '').trim().toUpperCase();
+    // STRICTLY keep only F and L from Column G
+    if (rawFl !== 'F' && rawFl !== 'L') continue;
+    const flType: 'F' | 'L' = rawFl;
+
+    const itemCode = (r[resolvedItemCol] ?? '').trim();
+    const altCode =
+      altCodeIdx !== -1 && altCodeIdx !== resolvedItemCol ? (r[altCodeIdx] ?? '').trim() : '';
+    const description = (r[resolvedDescCol] ?? '').trim();
+    if (!itemCode && !altCode) continue;
+
+    const normalizedCode = normalizeCode(itemCode || altCode);
+    if (!normalizedCode) continue;
+    const normalizedAltCode = normalizeCode(altCode);
+
+    const ptsPrice = r.length > COL_E_IDX ? parsePriceCell(r[COL_E_IDX]) : 0;
+    const rawOfferPrice = r.length > COL_M_IDX ? parsePriceCell(r[COL_M_IDX]) : 0;
+    // L-type items NEVER have an Offer Price — always use Col E (PTS Price)
+    const offerPrice = flType === 'F' ? rawOfferPrice : 0;
+    const activePriceInclVat = flType === 'F' && offerPrice > 0 ? offerPrice : ptsPrice;
+    const offerStatus: 'Offer' | 'No Offer' =
+      flType === 'F' && offerPrice > 0 ? 'Offer' : 'No Offer';
+
+    const stockQty = resolvedQtyCol < r.length ? parseNumber(r[resolvedQtyCol] ?? '') : 0;
+    const safeQty = Number.isFinite(stockQty) ? stockQty : 0;
+    const mrp = mrpIdx !== -1 ? parsePriceCell(r[mrpIdx]) : 0;
+    const group =
+      (groupIdx !== -1 ? (r[groupIdx] ?? '').trim() : '') ||
+      issueGroupByCode.get(normalizedCode) ||
+      '';
+    const rawType = typeIdx !== -1 ? (r[typeIdx] ?? '').trim() : '';
+
+    const compositeKey = `${normalizedCode}__${flType}`;
+    const existing = byCodeAndFl.get(compositeKey);
+    if (existing) {
+      existing.stockQty = (existing.stockQty ?? 0) + safeQty;
+      if (!existing.description && description) existing.description = description;
+      if (existing.ptsPrice <= 0 && ptsPrice > 0) {
+        existing.ptsPrice = ptsPrice;
+        if (existing.offerStatus === 'No Offer') existing.activePriceInclVat = ptsPrice;
+      }
+      if (flType === 'F' && existing.offerPrice <= 0 && offerPrice > 0) {
+        existing.offerPrice = offerPrice;
+        existing.activePriceInclVat = offerPrice;
+        existing.offerStatus = 'Offer';
+      }
+      continue;
+    }
+
+    const isLubricant = detectIsLubricant(itemCode || altCode, group, description);
+    // Lubricants are always 15% VAT (both F and L); otherwise F=15%, L=7.5%
+    const vatRate = isLubricant ? 0.15 : flType === 'L' ? 0.075 : 0.15;
+    const unitType = detectEstimateUnitType(itemCode || altCode, description, isLubricant);
+    const itemGroup = classifyEstimateItemGroup(itemCode || altCode);
+
+    const entry: AlternativeCodeEntry = {
+      itemCode: itemCode || altCode,
+      normalizedCode,
+      altCode,
+      normalizedAltCode,
+      description,
+      group,
+      type: rawType || (flType === 'F' ? 'FP' : 'LP'),
+      fastLocal: flType,
+      ptsPrice,
+      offerPrice,
+      mrp,
+      activePriceInclVat,
+      offerStatus,
+      source: 'branch_stock',
+      sourceTab: tabName,
+      flType,
+      stockQty: safeQty,
+      isLubricant,
+      vatRate,
+      unitType,
+      itemGroup,
+    };
+
+    entries.push(entry);
+    byCodeAndFl.set(compositeKey, entry);
+  }
+
+  const missingColumns: string[] = [];
+  if (itemCodeIdx === -1) missingColumns.push('Itemcode');
+  if (headers.length <= COL_E_IDX) missingColumns.push('Col E (PTS Price)');
+  if (headers.length <= COL_G_IDX) missingColumns.push('Col G (F/L)');
+  if (headers.length <= COL_M_IDX) missingColumns.push('Col M (Offer Price)');
+
+  return {
+    tabName,
+    entries,
+    headerStatus: {
+      tabName,
+      headers: headers.filter((h) => h.trim().length > 0),
+      rowCount: entries.length,
+      missingColumns,
+    },
+  };
+}
+
+export interface GroupedEstimateSearchResult {
+  branchF: AlternativeCodeEntry[];
+  branchL: AlternativeCodeEntry[];
+  altMatches: AlternativeCodeEntry[];
+  flat: AlternativeCodeEntry[];
+}
+
+function rankSearchMatches(items: AlternativeCodeEntry[], rawQuery: string): AlternativeCodeEntry[] {
+  const raw = rawQuery.trim();
+  if (!raw) return [];
+  const qLower = raw.toLowerCase();
+  const normQ = normalizeCode(raw);
+  const tokens = qLower.split(/\s+/).filter(Boolean);
+
+  const exact: AlternativeCodeEntry[] = [];
+  const startsWith: AlternativeCodeEntry[] = [];
+  const partial: AlternativeCodeEntry[] = [];
+
+  for (const item of items) {
+    const code = item.normalizedCode;
+    const alt = item.normalizedAltCode;
+    const desc = item.description.toLowerCase();
+
+    if (normQ && (code === normQ || (alt && alt === normQ))) {
+      exact.push(item);
+      continue;
+    }
+    if (normQ && (code.startsWith(normQ) || (alt && alt.startsWith(normQ)))) {
+      startsWith.push(item);
+      continue;
+    }
+    const codeHit = normQ && (code.includes(normQ) || (alt && alt.includes(normQ)));
+    const descHit =
+      tokens.length > 0 && tokens.every((t) => desc.includes(t) || code.toLowerCase().includes(t));
+    if (codeHit || descHit) {
+      partial.push(item);
+    }
+  }
+
+  return [...exact, ...startsWith, ...partial];
+}
+
+/**
+ * Searches Active Branch Stock FIRST (separated into F and L rows),
+ * then falls back to Alternative Code for codes NOT found in Branch Stock.
+ */
+export function searchEstimateCatalogGrouped(
+  query: string,
+  branchStock: ParsedBranchEstimateStock | null,
+  altCode: ParsedAlternativeCode | null
+): GroupedEstimateSearchResult {
+  const raw = query.trim();
+  if (!raw) return { branchF: [], branchL: [], altMatches: [], flat: [] };
+
+  const branchRanked = branchStock ? rankSearchMatches(branchStock.entries, raw) : [];
+  const branchF = branchRanked.filter((e) => e.flType === 'F').slice(0, 12);
+  const branchL = branchRanked.filter((e) => e.flType === 'L').slice(0, 12);
+
+  // Exclude from Alternative Code any code already present in the Branch Stock results
+  const foundInBranch = new Set<string>();
+  for (const e of branchRanked) {
+    if (e.normalizedCode) foundInBranch.add(e.normalizedCode);
+    if (e.normalizedAltCode) foundInBranch.add(e.normalizedAltCode);
+  }
+
+  const altRanked = altCode ? rankSearchMatches(altCode.entries, raw) : [];
+  const altMatches = altRanked
+    .filter((e) => {
+      if (e.normalizedCode && foundInBranch.has(e.normalizedCode)) return false;
+      if (e.normalizedAltCode && foundInBranch.has(e.normalizedAltCode)) return false;
+      return true;
+    })
+    .slice(0, 12);
+
+  return {
+    branchF,
+    branchL,
+    altMatches,
+    flat: [...branchF, ...branchL, ...altMatches],
   };
 }
 

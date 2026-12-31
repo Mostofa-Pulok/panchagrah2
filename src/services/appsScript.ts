@@ -391,10 +391,15 @@ export function detectDefaultTabs(sheetNames: string[]): {
   revenueReportTab: string;
   grvReceiptTab: string;
   alternativeCodeTab: string;
+  tongiStockTab: string;
+  tongiOpenJobCardTab: string;
 } {
-  const findBest = (patterns: RegExp[]): string => {
+  const findBest = (patterns: RegExp[], exclude?: (name: string) => boolean): string => {
     for (const pattern of patterns) {
-      const match = sheetNames.find((name) => pattern.test(name.trim()));
+      const match = sheetNames.find((name) => {
+        if (exclude?.(name)) return false;
+        return pattern.test(name.trim());
+      });
       if (match) return match;
     }
     return '';
@@ -411,12 +416,15 @@ export function detectDefaultTabs(sheetNames: string[]): {
     sheetNames[0] ||
     '';
 
-  const openJobCardTab = findBest([
-    /^all\s*open\s*job\s*card$/i,
-    /all\s*open\s*job/i,
-    /open\s*job\s*card/i,
-    /job\s*card/i,
-  ]);
+  const openJobCardTab = findBest(
+    [
+      /^all\s*open\s*job\s*card$/i,
+      /all\s*open\s*job/i,
+      /open\s*job\s*card/i,
+      /job\s*card/i,
+    ],
+    (name) => /tongi/i.test(name)
+  );
 
   const aceMappingTab = findBest([
     /^ace\s*or\s*non\s*ace$/i,
@@ -444,6 +452,7 @@ export function detectDefaultTabs(sheetNames: string[]): {
       return false;
     }
     const trimmed = name.trim();
+    if (/tongi/i.test(trimmed)) return false;
     return (
       /^current\s*stock$/i.test(trimmed) ||
       /current\s*stock/i.test(trimmed) ||
@@ -514,6 +523,37 @@ export function detectDefaultTabs(sheetNames: string[]): {
     );
   });
 
+  if (alternativeCodeMatch) {
+    usedTabs.add(alternativeCodeMatch);
+  }
+
+  const tongiOpenJobCardMatch = sheetNames.find((name) => {
+    if (usedTabs.has(name)) return false;
+    const trimmed = name.trim();
+    return (
+      /^all\s*open\s*job\s*card\s*\(\s*tongi\s*\)$/i.test(trimmed) ||
+      /all\s*open\s*job.*tongi/i.test(trimmed) ||
+      /open\s*job.*tongi/i.test(trimmed) ||
+      /job\s*card.*tongi/i.test(trimmed) ||
+      /tongi.*job\s*card/i.test(trimmed)
+    );
+  });
+
+  if (tongiOpenJobCardMatch) {
+    usedTabs.add(tongiOpenJobCardMatch);
+  }
+
+  const tongiStockMatch = sheetNames.find((name) => {
+    if (usedTabs.has(name)) return false;
+    const trimmed = name.trim();
+    if (/job\s*card/i.test(trimmed)) return false;
+    return (
+      /^tongi[_\s-]*stock$/i.test(trimmed) ||
+      /tongi.*stock/i.test(trimmed) ||
+      /\btongi\b/i.test(trimmed)
+    );
+  });
+
   return {
     issueReportTab,
     itemListTab,
@@ -524,6 +564,8 @@ export function detectDefaultTabs(sheetNames: string[]): {
     revenueReportTab: revenueReportMatch ?? '',
     grvReceiptTab: grvReceiptMatch ?? '',
     alternativeCodeTab: alternativeCodeMatch ?? '',
+    tongiStockTab: tongiStockMatch ?? '',
+    tongiOpenJobCardTab: tongiOpenJobCardMatch ?? '',
   };
 }
 

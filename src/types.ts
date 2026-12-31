@@ -200,6 +200,8 @@ export interface AppSettings {
   revenueReportTab?: string;
   grvReceiptTab?: string;
   alternativeCodeTab?: string;
+  tongiStockTab?: string;
+  tongiOpenJobCardTab?: string;
   workshopName: string;
   multiplyOilByPackSize: boolean;
   startDate: string; // YYYY-MM-DD

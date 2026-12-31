@@ -16,13 +16,16 @@ import { normalizeCode, type ParsedIssueReport, type ParsedOpenJobCards } from '
 import type { ParsedCurrentStock } from '../utils/inventoryEngine';
 import {
   DEFAULT_BRANCH_INFO,
+  ESTIMATE_BRANCH_PRESETS,
   ESTIMATE_ITEM_GROUPS,
   ESTIMATE_UNIT_TYPES,
   buildEstimateCatalog,
+  buildEstimatePdfFilename,
   buildVehicleLookupList,
   classifyEstimateItemGroup,
   computeEstimateTotals,
   createEmptyDraft,
+  detectBranchPresetKey,
   detectEstimateUnitType,
   detectIsLubricant,
   fmtDec2,
@@ -33,25 +36,30 @@ import {
   generateEstimateRef,
   getVatLabel,
   loadEstimateDraft,
-  sanitizeRefFilename,
   saveBranchInfo,
   saveEstimateDraft,
-  stripBranchPrefix,
+  searchEstimateCatalogGrouped,
   stripMobilePrefix,
+  syncRefNoForBranch,
   type AlternativeCodeEntry,
+  type EstimateBranchPresetKey,
   type EstimateDraftState,
   type EstimateItemGroup,
   type EstimatePartLine,
   type EstimateUnitType,
   type ParsedAlternativeCode,
+  type ParsedBranchEstimateStock,
 } from '../utils/estimateEngine';
 import { EstimatePrintSheet } from './EstimatePrintSheet';
 
 interface EstimateDashboardProps {
   parsedAlternativeCode: ParsedAlternativeCode | null;
   parsedCurrentStock: ParsedCurrentStock | null;
+  panchagarhBranchStock: ParsedBranchEstimateStock | null;
+  tongiBranchStock: ParsedBranchEstimateStock | null;
   parsedIssues: ParsedIssueReport | null;
   parsedOpenJobCards: ParsedOpenJobCards | null;
+  tongiOpenJobCards: ParsedOpenJobCards | null;
   onOpenSetup: () => void;
 }
 
@@ -62,8 +70,11 @@ function makeId(prefix: string): string {
 export function EstimateDashboard({
   parsedAlternativeCode,
   parsedCurrentStock,
+  panchagarhBranchStock,
+  tongiBranchStock,
   parsedIssues,
   parsedOpenJobCards,
+  tongiOpenJobCards,
   onOpenSetup,
 }: EstimateDashboardProps) {
   const [draft, setDraft] = useState<EstimateDraftState>(() => loadEstimateDraft());
@@ -84,6 +95,7 @@ export function EstimateDashboard({
   const [partQty, setPartQty] = useState('1');
   const [partDropdownOpen, setPartDropdownOpen] = useState(false);
   const [activePartIdx, setActivePartIdx] = useState(0);
+  const [userNavigatedParts, setUserNavigatedParts] = useState(false);
   const [selectedCatalogItem, setSelectedCatalogItem] = useState<AlternativeCodeEntry | null>(null);
   const [partNotice, setPartNotice] = useState<string | null>(null);
   const [showManualPart, setShowManualPart] = useState(false);
@@ -120,14 +132,42 @@ export function EstimateDashboard({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const activeBranchKey: EstimateBranchPresetKey = useMemo(
+    () => detectBranchPresetKey(draft.branch.branchLine),
+    [draft.branch.branchLine]
+  );
+
+  const activeBranchPreset = ESTIMATE_BRANCH_PRESETS[activeBranchKey];
+
+  const activeBranchStock: ParsedBranchEstimateStock | null =
+    activeBranchKey === 'tongi' ? tongiBranchStock : panchagarhBranchStock;
+
   const catalog = useMemo(
     () => buildEstimateCatalog(parsedAlternativeCode, parsedCurrentStock, parsedIssues),
     [parsedAlternativeCode, parsedCurrentStock, parsedIssues]
   );
 
+  const pdfLookupByCode = useMemo(() => {
+    const map = new Map(catalog.byCode);
+    if (activeBranchStock) {
+      for (const e of activeBranchStock.entries) {
+        if (e.normalizedCode && !map.has(e.normalizedCode)) {
+          map.set(e.normalizedCode, e);
+        }
+        if (e.normalizedAltCode && !map.has(e.normalizedAltCode)) {
+          map.set(e.normalizedAltCode, e);
+        }
+      }
+    }
+    return map;
+  }, [catalog.byCode, activeBranchStock]);
+
+  const activeOpenJobCards: ParsedOpenJobCards | null =
+    activeBranchKey === 'tongi' ? tongiOpenJobCards : parsedOpenJobCards;
+
   const vehicles = useMemo(
-    () => buildVehicleLookupList(parsedOpenJobCards),
-    [parsedOpenJobCards]
+    () => buildVehicleLookupList(activeOpenJobCards),
+    [activeOpenJobCards]
   );
 
   const totals = useMemo(
@@ -181,39 +221,10 @@ export function EstimateDashboard({
       .slice(0, 12);
   }, [vehicles, draft.vehicle.chassisNo]);
 
-  const matchingParts = useMemo(() => {
-    const raw = partQuery.trim();
-    if (!raw) return [];
-    const qLower = raw.toLowerCase();
-    const normQ = normalizeCode(raw);
-    const tokens = qLower.split(/\s+/).filter(Boolean);
-
-    const exact: AlternativeCodeEntry[] = [];
-    const startsWith: AlternativeCodeEntry[] = [];
-    const partial: AlternativeCodeEntry[] = [];
-
-    for (const item of catalog.entries) {
-      const code = item.normalizedCode;
-      const alt = item.normalizedAltCode;
-      const desc = item.description.toLowerCase();
-
-      if (normQ && (code === normQ || (alt && alt === normQ))) {
-        exact.push(item);
-        continue;
-      }
-      if (normQ && (code.startsWith(normQ) || (alt && alt.startsWith(normQ)))) {
-        startsWith.push(item);
-        continue;
-      }
-      const codeHit = normQ && (code.includes(normQ) || (alt && alt.includes(normQ)));
-      const descHit = tokens.length > 0 && tokens.every((t) => desc.includes(t) || code.toLowerCase().includes(t));
-      if (codeHit || descHit) {
-        partial.push(item);
-      }
-    }
-
-    return [...exact, ...startsWith, ...partial].slice(0, 20);
-  }, [catalog.entries, partQuery]);
+  const groupedPartMatches = useMemo(
+    () => searchEstimateCatalogGrouped(partQuery, activeBranchStock, parsedAlternativeCode),
+    [partQuery, activeBranchStock, parsedAlternativeCode]
+  );
 
   const handleSelectVehicle = (jc: JobCardLookupEntry) => {
     setDraft((prev) => ({
@@ -238,7 +249,7 @@ export function EstimateDashboard({
       ...prev,
       vehicle: {
         ...prev.vehicle,
-        refNo: generateEstimateRef(now),
+        refNo: generateEstimateRef(now, activeBranchKey),
         printDate: formatEstimatePrintDate(now),
       },
     }));
@@ -248,7 +259,11 @@ export function EstimateDashboard({
     const now = new Date();
     const nextPrintDate = formatEstimatePrintDate(now);
     const originalTitle = document.title;
-    const pdfFilename = sanitizeRefFilename(draft.vehicle.refNo);
+    const pdfFilename = buildEstimatePdfFilename(
+      draft.vehicle.refNo,
+      draft.vehicle.model,
+      draft.vehicle.vehRegNo
+    );
 
     setDraft((prev) => ({
       ...prev,
@@ -290,7 +305,7 @@ export function EstimateDashboard({
     setPdfNotice(null);
     try {
       const { parseEstimatePdfFile } = await import('../utils/estimatePdfParser');
-      const result = await parseEstimatePdfFile(file, catalog.byCode, draft.branch);
+      const result = await parseEstimatePdfFile(file, pdfLookupByCode, draft.branch);
 
       if (result.warnings.length > 0 && result.partsCount === 0 && result.labourCount === 0) {
         setPdfNotice({ type: 'err', text: result.warnings[0] });
@@ -370,11 +385,18 @@ export function EstimateDashboard({
     setPartQty('1');
     setSelectedCatalogItem(null);
     setPartDropdownOpen(false);
+    setUserNavigatedParts(false);
     setShowManualPart(false);
+    const sourceLabel =
+      item.source === 'branch_stock'
+        ? `${item.sourceTab || activeBranchPreset.stockSourceLabel}${item.flType ? ` · ${item.flType}-Type` : ''}`
+        : item.source === 'alternative_code'
+          ? 'Alternative Code'
+          : 'Current Stock';
     setPartNotice(
       item.activePriceInclVat > 0
-        ? `Added ${item.itemCode} · ${item.offerStatus} · ৳${fmtInt(item.activePriceInclVat)} (incl. ${item.vatRate === 0.075 ? '7.5%' : '15%'} VAT)`
-        : `Added ${item.itemCode} — price not found in sheet, please type Price below.`
+        ? `Added ${item.itemCode} (${sourceLabel}) · ${item.offerStatus} · ৳${fmtInt(item.activePriceInclVat)} (incl. ${item.vatRate === 0.075 ? '7.5%' : '15%'} VAT)`
+        : `Added ${item.itemCode} (${sourceLabel}) — price not found in sheet, please type Price below.`
     );
     window.setTimeout(() => partInputRef.current?.focus(), 0);
   };
@@ -391,21 +413,64 @@ export function EstimateDashboard({
     if (!raw) return;
 
     const norm = normalizeCode(raw);
-    const exact = catalog.byCode.get(norm);
-    if (exact) {
-      appendPartFromCatalog(exact, qtyNum);
+    const branchAll = [...groupedPartMatches.branchF, ...groupedPartMatches.branchL];
+    const exactBranch = branchAll.filter(
+      (item) => norm && (item.normalizedCode === norm || (item.normalizedAltCode && item.normalizedAltCode === norm))
+    );
+
+    if (exactBranch.length === 1) {
+      appendPartFromCatalog(exactBranch[0], qtyNum);
+      return;
+    }
+    if (exactBranch.length > 1) {
+      // Both F and L exist for this code — keep dropdown open so user picks explicitly
+      setPartDropdownOpen(true);
+      setActivePartIdx(0);
+      setUserNavigatedParts(false);
+      setPartNotice(
+        `Found both F-Type and L-Type in ${activeBranchPreset.stockSourceLabel} — please click which one to add.`
+      );
       return;
     }
 
-    if (matchingParts.length === 1) {
-      appendPartFromCatalog(matchingParts[0], qtyNum);
+    if (branchAll.length === 1) {
+      appendPartFromCatalog(branchAll[0], qtyNum);
+      return;
+    }
+    if (branchAll.length > 1) {
+      setPartDropdownOpen(true);
+      setPartNotice(
+        `${branchAll.length} matches found in ${activeBranchPreset.stockSourceLabel} — select an item from the list.`
+      );
       return;
     }
 
-    // Not found — open compact inline manual entry right below
+    // No branch stock matches — fall back to Alternative Code
+    const exactAlt = groupedPartMatches.altMatches.filter(
+      (item) => norm && (item.normalizedCode === norm || (item.normalizedAltCode && item.normalizedAltCode === norm))
+    );
+    if (exactAlt.length === 1) {
+      appendPartFromCatalog(exactAlt[0], qtyNum);
+      return;
+    }
+    if (groupedPartMatches.altMatches.length === 1) {
+      appendPartFromCatalog(groupedPartMatches.altMatches[0], qtyNum);
+      return;
+    }
+    if (groupedPartMatches.altMatches.length > 1) {
+      setPartDropdownOpen(true);
+      setPartNotice(
+        `${groupedPartMatches.altMatches.length} matches found in Alternative Code — select an item from the list.`
+      );
+      return;
+    }
+
+    // Not found anywhere — open compact inline manual entry right below
     setShowManualPart(true);
     setPartDropdownOpen(false);
-    setPartNotice(`"${raw}" not found in Alternative Code — enter Description & Price below.`);
+    setPartNotice(
+      `"${raw}" not found in ${activeBranchPreset.stockSourceLabel} or Alternative Code — enter Description & Price below.`
+    );
   };
 
   const handleAddManualPart = () => {
@@ -504,12 +569,44 @@ export function EstimateDashboard({
     });
   };
 
-  const handleResetBranch = () => {
-    saveBranchInfo(DEFAULT_BRANCH_INFO);
-    setDraft((prev) => ({ ...prev, branch: DEFAULT_BRANCH_INFO }));
+  const handleSelectBranchPreset = (key: EstimateBranchPresetKey) => {
+    const preset = ESTIMATE_BRANCH_PRESETS[key];
+    const nextBranch = {
+      companyTitle: preset.companyTitle,
+      branchLine: preset.branchLine,
+      addressLine: preset.addressLine,
+      mobileLine: preset.mobileLine,
+    };
+    saveBranchInfo(nextBranch);
+    setDraft((prev) => ({
+      ...prev,
+      branch: nextBranch,
+      vehicle: {
+        ...prev.vehicle,
+        refNo: syncRefNoForBranch(prev.vehicle.refNo, key),
+      },
+    }));
+    setActivePartIdx(0);
+    setUserNavigatedParts(false);
+    setSelectedCatalogItem(null);
+    setPartNotice(null);
   };
 
+  const handleResetBranch = () => {
+    saveBranchInfo(DEFAULT_BRANCH_INFO);
+    setDraft((prev) => ({
+      ...prev,
+      branch: DEFAULT_BRANCH_INFO,
+      vehicle: {
+        ...prev.vehicle,
+        refNo: syncRefNoForBranch(prev.vehicle.refNo, 'panchagarh'),
+      },
+    }));
+  };
+
+  const branchStockCount = activeBranchStock?.entries.length ?? 0;
   const altCount = parsedAlternativeCode?.entries.length ?? 0;
+  const missingBranchTab = branchStockCount === 0;
 
   return (
     <div className="space-y-4 pb-20 md:pb-6">
@@ -521,16 +618,28 @@ export function EstimateDashboard({
               Vehicle Repair Estimate
             </h1>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
-              <span className="tabular-nums">
-                {altCount > 0
-                  ? `${altCount.toLocaleString('en-US')} Alternative Code prices (Col Q / T)`
-                  : 'Alternative Code tab not mapped'}
+              <span className="tabular-nums font-medium text-slate-700">
+                {activeBranchPreset.label}
               </span>
               <span aria-hidden="true">·</span>
               <span className="tabular-nums">
-                {vehicles.length.toLocaleString('en-US')} vehicles loaded
+                {branchStockCount > 0
+                  ? `${branchStockCount.toLocaleString('en-US')} ${activeBranchPreset.stockSourceLabel} F/L rows`
+                  : `${activeBranchPreset.stockSourceLabel} not mapped`}
               </span>
-              {altCount === 0 && (
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">
+                {altCount > 0
+                  ? `${altCount.toLocaleString('en-US')} Alt. Code prices`
+                  : 'Alt. Code not mapped'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">
+                {vehicles.length > 0
+                  ? `${vehicles.length.toLocaleString('en-US')} vehicles (${activeBranchPreset.jobCardSourceLabel})`
+                  : `${activeBranchPreset.jobCardSourceLabel} not mapped`}
+              </span>
+              {(missingBranchTab || altCount === 0 || vehicles.length === 0) && (
                 <>
                   <span aria-hidden="true">·</span>
                   <button
@@ -538,7 +647,7 @@ export function EstimateDashboard({
                     onClick={onOpenSetup}
                     className="text-[#1e40af] font-medium hover:underline cursor-pointer"
                   >
-                    Map Alternative Code tab
+                    Map tabs in Sheet Setup
                   </button>
                 </>
               )}
@@ -714,15 +823,15 @@ export function EstimateDashboard({
         </section>
       ) : (
         <div className="no-print space-y-4">
-          {/* Branch Header Info (always visible, defaults to PTS-A Panchagarh, updated by PDF upload) */}
+          {/* Branch Header Info (fixed presets: PTS-A Panchagarh / PTS-A Tongi, auto-switches stock tab) */}
           <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm sm:text-base font-semibold text-slate-900">
-                  Branch Header (Quotation Top)
+                  Branch Header (Quotation Top &amp; Stock Source)
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Default is PTS-A (Panchagarh). Uploading a PDF updates these fields automatically from that PDF.
+                  Selecting a branch updates Ref No (<strong className="font-medium text-slate-700">Quat./Panchagarh/</strong> or <strong className="font-medium text-slate-700">Quat./Tongi/</strong>), stock tab (<strong className="font-medium text-slate-700">Current Stock</strong> / <strong className="font-medium text-slate-700">Tongi_Stock</strong>), and JobCard lookup tab.
                 </p>
               </div>
               <button
@@ -737,18 +846,16 @@ export function EstimateDashboard({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
               <label className="block">
                 <span className="block text-xs font-medium text-slate-700 mb-1">Brance Name:</span>
-                <input
-                  type="text"
-                  value={stripBranchPrefix(draft.branch.branchLine)}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    handleUpdateBranch({
-                      branchLine: val.trim() ? `Brance Name: ${stripBranchPrefix(val)}` : '',
-                    });
-                  }}
-                  placeholder="PTS-A (Panchagarh)"
-                  className="w-full h-11 md:h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
-                />
+                <select
+                  value={activeBranchKey}
+                  onChange={(e) =>
+                    handleSelectBranchPreset(e.target.value as EstimateBranchPresetKey)
+                  }
+                  className="w-full h-11 md:h-10 px-3 text-sm font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af] cursor-pointer"
+                >
+                  <option value="panchagarh">{ESTIMATE_BRANCH_PRESETS.panchagarh.label}</option>
+                  <option value="tongi">{ESTIMATE_BRANCH_PRESETS.tongi.label}</option>
+                </select>
               </label>
 
               <label className="block">
@@ -757,7 +864,7 @@ export function EstimateDashboard({
                   type="text"
                   value={draft.branch.addressLine}
                   onChange={(e) => handleUpdateBranch({ addressLine: e.target.value })}
-                  placeholder="Singpara, Panchagar Sadar, Panchagar"
+                  placeholder={activeBranchPreset.addressLine}
                   className="w-full h-11 md:h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
                 />
               </label>
@@ -774,7 +881,7 @@ export function EstimateDashboard({
                       mobileLine: val.trim() ? `MOBILE: ${stripMobilePrefix(val)}` : '',
                     });
                   }}
-                  placeholder="01999099610"
+                  placeholder={stripMobilePrefix(activeBranchPreset.mobileLine)}
                   className="w-full h-11 md:h-10 px-3 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
                 />
               </label>
@@ -788,7 +895,11 @@ export function EstimateDashboard({
                 1. Vehicle &amp; Customer Info
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Search by Vehicle Reg. No or Chassis No to auto-fill details from All Open JobCard.
+                Search by Vehicle Reg. No or Chassis No to auto-fill details from{' '}
+                <strong className="font-medium text-slate-700">
+                  {activeBranchPreset.jobCardSourceLabel}
+                </strong>
+                .
               </p>
             </div>
 
@@ -999,7 +1110,7 @@ export function EstimateDashboard({
                   2. A. Spare Parts Details
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Just enter Item Code &amp; Qty — price (Offer Col T / PTS Col Q), Unit (NOS / Ltr / SET), VAT (F 15% · L 7.5% · Lub 15%), and Group fill automatically.
+                  Searches <strong className="font-medium text-slate-700">{activeBranchPreset.stockSourceLabel}</strong> first (Col G: F/L only · Col E: PTS · Col M: Offer for F only), then falls back to <strong className="font-medium text-slate-700">Alternative Code</strong> (Col Q / T).
                 </p>
               </div>
             </div>
@@ -1030,27 +1141,37 @@ export function EstimateDashboard({
                       setPartQuery(e.target.value);
                       setSelectedCatalogItem(null);
                       setActivePartIdx(0);
+                      setUserNavigatedParts(false);
                       setShowManualPart(false);
                       setPartDropdownOpen(Boolean(e.target.value.trim()));
                       if (partNotice) setPartNotice(null);
                     }}
                     onKeyDown={(e) => {
-                      if (partDropdownOpen && matchingParts.length > 0) {
+                      if (partDropdownOpen && groupedPartMatches.flat.length > 0) {
                         if (e.key === 'ArrowDown') {
                           e.preventDefault();
-                          setActivePartIdx((i) => Math.min(i + 1, matchingParts.length - 1));
+                          setUserNavigatedParts(true);
+                          setActivePartIdx((i) =>
+                            Math.min(i + 1, groupedPartMatches.flat.length - 1)
+                          );
                           return;
                         }
                         if (e.key === 'ArrowUp') {
                           e.preventDefault();
+                          setUserNavigatedParts(true);
                           setActivePartIdx((i) => Math.max(i - 1, 0));
                           return;
                         }
                         if (e.key === 'Enter') {
                           e.preventDefault();
-                          const pick = matchingParts[activePartIdx] ?? matchingParts[0];
-                          if (pick) {
-                            appendPartFromCatalog(pick, Number.parseFloat(partQty) || 1);
+                          if (userNavigatedParts) {
+                            const pick =
+                              groupedPartMatches.flat[activePartIdx] ?? groupedPartMatches.flat[0];
+                            if (pick) {
+                              appendPartFromCatalog(pick, Number.parseFloat(partQty) || 1);
+                            }
+                          } else {
+                            handleQuickAddPart();
                           }
                           return;
                         }
@@ -1065,60 +1186,101 @@ export function EstimateDashboard({
                   />
                 </div>
 
-                {partDropdownOpen && matchingParts.length > 0 && (
-                  <div className="absolute z-30 left-0 right-0 mt-1 max-h-72 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg divide-y divide-slate-100">
-                    {matchingParts.map((item, idx) => (
-                      <button
-                        key={`${item.normalizedCode}_${idx}`}
-                        type="button"
-                        onClick={() => appendPartFromCatalog(item, Number.parseFloat(partQty) || 1)}
-                        className={`w-full text-left px-3 py-2.5 transition-colors cursor-pointer ${
-                          idx === activePartIdx ? 'bg-blue-50' : 'hover:bg-slate-50'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold font-mono text-slate-900">
-                            {item.itemCode}
-                            {item.altCode && item.altCode !== item.itemCode && (
-                              <span className="font-normal text-slate-400 ml-1.5">
-                                Alt: {item.altCode}
-                              </span>
-                            )}
+                {partDropdownOpen && groupedPartMatches.flat.length > 0 && (
+                  <div className="absolute z-30 left-0 right-0 mt-1 max-h-96 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg">
+                    {(groupedPartMatches.branchF.length > 0 ||
+                      groupedPartMatches.branchL.length > 0) && (
+                      <div>
+                        <div className="sticky top-0 z-10 px-3 py-2 bg-slate-900 text-white text-[11px] font-semibold flex items-center justify-between gap-2">
+                          <span>
+                            {activeBranchPreset.label} · {activeBranchPreset.stockSourceLabel}
                           </span>
-                          <span className="text-xs font-bold font-mono tabular-nums text-[#1e40af] shrink-0">
-                            {item.activePriceInclVat > 0
-                              ? `৳${fmtInt(item.activePriceInclVat)}`
-                              : 'No price'}
+                          <span className="font-mono text-slate-300 font-normal">
+                            {groupedPartMatches.branchF.length} F · {groupedPartMatches.branchL.length} L
                           </span>
                         </div>
-                        <div className="text-xs text-slate-700 truncate mt-0.5">
-                          {item.description || '—'}
-                        </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-1.5 tabular-nums">
-                          <span>{item.itemGroup}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{item.unitType}</span>
-                          <span aria-hidden="true">·</span>
-                          <span
-                            className={
-                              item.offerStatus === 'Offer'
-                                ? 'font-semibold text-emerald-700'
-                                : 'text-slate-600'
-                            }
-                          >
-                            {item.offerStatus}
+
+                        {groupedPartMatches.branchF.length > 0 && (
+                          <div>
+                            <div className="px-3 py-1 bg-blue-50 border-y border-blue-100 text-[11px] font-semibold text-[#1e40af]">
+                              F-Type (Col E PTS · Col M Offer)
+                            </div>
+                            <div className="divide-y divide-slate-100">
+                              {groupedPartMatches.branchF.map((item, idx) => {
+                                const flatIdx = idx;
+                                return (
+                                  <PartSearchOptionRow
+                                    key={`bf_${item.normalizedCode}_${item.flType}_${idx}`}
+                                    item={item}
+                                    active={flatIdx === activePartIdx}
+                                    onSelect={() =>
+                                      appendPartFromCatalog(item, Number.parseFloat(partQty) || 1)
+                                    }
+                                  />
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {groupedPartMatches.branchL.length > 0 && (
+                          <div>
+                            <div className="px-3 py-1 bg-amber-50 border-y border-amber-100 text-[11px] font-semibold text-amber-900">
+                              L-Type (Col E PTS Only · No Offer)
+                            </div>
+                            <div className="divide-y divide-slate-100">
+                              {groupedPartMatches.branchL.map((item, idx) => {
+                                const flatIdx = groupedPartMatches.branchF.length + idx;
+                                return (
+                                  <PartSearchOptionRow
+                                    key={`bl_${item.normalizedCode}_${item.flType}_${idx}`}
+                                    item={item}
+                                    active={flatIdx === activePartIdx}
+                                    onSelect={() =>
+                                      appendPartFromCatalog(item, Number.parseFloat(partQty) || 1)
+                                    }
+                                  />
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {groupedPartMatches.altMatches.length > 0 && (
+                      <div>
+                        <div className="sticky top-0 z-10 px-3 py-2 bg-slate-100 border-t border-slate-200 text-slate-800 text-[11px] font-semibold flex items-center justify-between gap-2">
+                          <span>
+                            {groupedPartMatches.branchF.length > 0 ||
+                            groupedPartMatches.branchL.length > 0
+                              ? 'Alternative Code (Fallback · Col Q / T)'
+                              : 'Alternative Code (Not in Branch Stock · Col Q / T)'}
                           </span>
-                          <span aria-hidden="true">·</span>
-                          <span>VAT {item.vatRate === 0.075 ? '7.5%' : '15%'}</span>
-                          {item.source === 'current_stock' && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="text-amber-700">Stock fallback</span>
-                            </>
-                          )}
+                          <span className="font-mono text-slate-500 font-normal">
+                            {groupedPartMatches.altMatches.length}
+                          </span>
                         </div>
-                      </button>
-                    ))}
+                        <div className="divide-y divide-slate-100">
+                          {groupedPartMatches.altMatches.map((item, idx) => {
+                            const flatIdx =
+                              groupedPartMatches.branchF.length +
+                              groupedPartMatches.branchL.length +
+                              idx;
+                            return (
+                              <PartSearchOptionRow
+                                key={`alt_${item.normalizedCode}_${idx}`}
+                                item={item}
+                                active={flatIdx === activePartIdx}
+                                onSelect={() =>
+                                  appendPartFromCatalog(item, Number.parseFloat(partQty) || 1)
+                                }
+                              />
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1891,5 +2053,81 @@ function EditableGroupRows({
         <td />
       </tr>
     </>
+  );
+}
+
+function PartSearchOptionRow({
+  item,
+  active,
+  onSelect,
+}: {
+  item: AlternativeCodeEntry;
+  active: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className={`w-full text-left px-3 py-2.5 transition-colors cursor-pointer ${
+        active ? 'bg-blue-50' : 'hover:bg-slate-50'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-bold font-mono text-slate-900">
+          {item.itemCode}
+          {item.flType && (
+            <span
+              className={`ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-bold align-middle ${
+                item.flType === 'F'
+                  ? 'bg-blue-100 text-[#1e40af]'
+                  : 'bg-amber-100 text-amber-900'
+              }`}
+            >
+              {item.flType}
+            </span>
+          )}
+          {item.altCode && item.altCode !== item.itemCode && (
+            <span className="font-normal text-slate-400 ml-1.5">Alt: {item.altCode}</span>
+          )}
+        </span>
+        <span className="text-xs font-bold font-mono tabular-nums text-[#1e40af] shrink-0">
+          {item.activePriceInclVat > 0 ? `৳${fmtInt(item.activePriceInclVat)}` : 'No price'}
+        </span>
+      </div>
+      <div className="text-xs text-slate-700 truncate mt-0.5">{item.description || '—'}</div>
+      <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-1.5 tabular-nums">
+        {item.source === 'branch_stock' && (
+          <>
+            <span className="font-medium text-slate-700">
+              Stock {fmtSmartQty(item.stockQty ?? 0)}
+            </span>
+            <span aria-hidden="true">·</span>
+          </>
+        )}
+        <span>{item.itemGroup}</span>
+        <span aria-hidden="true">·</span>
+        <span>{item.unitType}</span>
+        <span aria-hidden="true">·</span>
+        <span
+          className={
+            item.offerStatus === 'Offer' ? 'font-semibold text-emerald-700' : 'text-slate-600'
+          }
+        >
+          {item.offerStatus}
+        </span>
+        <span aria-hidden="true">·</span>
+        <span>VAT {item.vatRate === 0.075 ? '7.5%' : '15%'}</span>
+        {item.source === 'branch_stock' &&
+          item.offerStatus === 'Offer' &&
+          item.ptsPrice > 0 &&
+          item.ptsPrice !== item.activePriceInclVat && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="line-through text-slate-400">PTS ৳{fmtInt(item.ptsPrice)}</span>
+            </>
+          )}
+      </div>
+    </button>
   );
 }

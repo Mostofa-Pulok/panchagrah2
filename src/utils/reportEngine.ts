@@ -59,6 +59,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   revenueReportTab: '',
   grvReceiptTab: '',
   alternativeCodeTab: '',
+  tongiStockTab: '',
+  tongiOpenJobCardTab: '',
   workshopName: 'PTS Panchagrah',
   multiplyOilByPackSize: true,
   startDate: '2026-11-20',

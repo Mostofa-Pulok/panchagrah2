@@ -85,7 +85,9 @@ import {
 } from './utils/grvEngine';
 import {
   parseAlternativeCodeTab,
+  parseBranchStockForEstimate,
   type ParsedAlternativeCode,
+  type ParsedBranchEstimateStock,
 } from './utils/estimateEngine';
 import { FloatingChatWidget } from './components/FloatingChatWidget';
 import { SignedOutScreen } from './components/SignedOutScreen';
@@ -218,6 +220,12 @@ export default function App() {
   const [parsedRevenue, setParsedRevenue] = useState<ParsedRevenueReport | null>(null);
   const [parsedGrv, setParsedGrv] = useState<ParsedGrvReceipt | null>(null);
   const [parsedAlternativeCode, setParsedAlternativeCode] = useState<ParsedAlternativeCode | null>(null);
+  const [parsedPanchagarhEstimateStock, setParsedPanchagarhEstimateStock] =
+    useState<ParsedBranchEstimateStock | null>(null);
+  const [parsedTongiEstimateStock, setParsedTongiEstimateStock] =
+    useState<ParsedBranchEstimateStock | null>(null);
+  const [parsedTongiOpenJobCards, setParsedTongiOpenJobCards] =
+    useState<ParsedOpenJobCards | null>(null);
   const [modelGroups, setModelGroups] = useState<GoodwillModelGroupEntry[]>([]);
 
   // Local Servicing Kits & drafts (no Firestore)
@@ -311,6 +319,11 @@ export default function App() {
         preferred?.alternativeCodeTab,
         detected.alternativeCodeTab
       );
+      const tongiStockTab = resolveTab(preferred?.tongiStockTab, detected.tongiStockTab);
+      const tongiOpenJobCardTab = resolveTab(
+        preferred?.tongiOpenJobCardTab,
+        detected.tongiOpenJobCardTab
+      );
 
       const issueRows = issueTab ? payload.tabs[issueTab] ?? [] : [];
       const itemRows = itemTab ? payload.tabs[itemTab] ?? [] : [];
@@ -321,6 +334,10 @@ export default function App() {
       const revenueRows = revenueReportTab ? payload.tabs[revenueReportTab] ?? null : null;
       const grvRows = grvReceiptTab ? payload.tabs[grvReceiptTab] ?? null : null;
       const altCodeRows = alternativeCodeTab ? payload.tabs[alternativeCodeTab] ?? null : null;
+      const tongiStockRows = tongiStockTab ? payload.tabs[tongiStockTab] ?? null : null;
+      const tongiOpenJobCardRows = tongiOpenJobCardTab
+        ? payload.tabs[tongiOpenJobCardTab] ?? null
+        : null;
 
       const nextParsedIssues = issueTab ? parseIssueReportTab(issueRows, issueTab) : null;
       const nextParsedItems = itemTab ? parseItemListTab(itemRows, itemTab) : null;
@@ -357,6 +374,18 @@ export default function App() {
               nextParsedIssues
             )
           : null;
+      const nextParsedPanchagarhEstimateStock =
+        currentStockRows && currentStockTab
+          ? parseBranchStockForEstimate(currentStockRows, currentStockTab, nextParsedIssues)
+          : null;
+      const nextParsedTongiEstimateStock =
+        tongiStockRows && tongiStockTab
+          ? parseBranchStockForEstimate(tongiStockRows, tongiStockTab, nextParsedIssues)
+          : null;
+      const nextParsedTongiOpenJobCards =
+        tongiOpenJobCardRows && tongiOpenJobCardTab
+          ? parseOpenJobCardTab(tongiOpenJobCardRows, tongiOpenJobCardTab)
+          : null;
 
       setMetadata(payload.metadata);
       setParsedIssues(nextParsedIssues);
@@ -368,6 +397,9 @@ export default function App() {
       setParsedRevenue(nextParsedRevenue);
       setParsedGrv(nextParsedGrv);
       setParsedAlternativeCode(nextParsedAltCode);
+      setParsedPanchagarhEstimateStock(nextParsedPanchagarhEstimateStock);
+      setParsedTongiEstimateStock(nextParsedTongiEstimateStock);
+      setParsedTongiOpenJobCards(nextParsedTongiOpenJobCards);
       setModelGroups(extractModelGroupMappings(nextParsedAceMapping));
       setLastSyncedAt(payload.fetchedAt ? new Date(payload.fetchedAt) : new Date());
 
@@ -385,6 +417,8 @@ export default function App() {
         revenueReportTab,
         grvReceiptTab,
         alternativeCodeTab,
+        tongiStockTab,
+        tongiOpenJobCardTab,
       }));
     },
     []
@@ -605,6 +639,9 @@ export default function App() {
     setParsedRevenue(null);
     setParsedGrv(null);
     setParsedAlternativeCode(null);
+    setParsedPanchagarhEstimateStock(null);
+    setParsedTongiEstimateStock(null);
+    setParsedTongiOpenJobCards(null);
     setModelGroups([]);
     setLastSyncedAt(null);
     setSheetError(null);
@@ -629,6 +666,8 @@ export default function App() {
       revenueReportTab: '',
       grvReceiptTab: '',
       alternativeCodeTab: '',
+      tongiStockTab: '',
+      tongiOpenJobCardTab: '',
     }));
     setActiveTab('setup');
   };
@@ -1245,6 +1284,8 @@ export default function App() {
             revenueHeaderStatus={parsedRevenue?.headerStatus ?? null}
             grvHeaderStatus={parsedGrv?.headerStatus ?? null}
             alternativeCodeHeaderStatus={parsedAlternativeCode?.headerStatus ?? null}
+            tongiStockHeaderStatus={parsedTongiEstimateStock?.headerStatus ?? null}
+            tongiOpenJobCardHeaderStatus={parsedTongiOpenJobCards?.headerStatus ?? null}
             currentStockMeta={
               parsedCurrentStock
                 ? {
@@ -1296,8 +1337,11 @@ export default function App() {
           <EstimateDashboard
             parsedAlternativeCode={parsedAlternativeCode}
             parsedCurrentStock={parsedCurrentStock}
+            panchagarhBranchStock={parsedPanchagarhEstimateStock}
+            tongiBranchStock={parsedTongiEstimateStock}
             parsedIssues={parsedIssues}
             parsedOpenJobCards={parsedOpenJobCards}
+            tongiOpenJobCards={parsedTongiOpenJobCards}
             onOpenSetup={() => setActiveTab('setup')}
           />
         )}
