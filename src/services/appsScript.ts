@@ -393,6 +393,7 @@ export function detectDefaultTabs(sheetNames: string[]): {
   alternativeCodeTab: string;
   tongiStockTab: string;
   tongiOpenJobCardTab: string;
+  tongiIssueReportTab: string;
 } {
   const findBest = (patterns: RegExp[], exclude?: (name: string) => boolean): string => {
     for (const pattern of patterns) {
@@ -406,7 +407,11 @@ export function detectDefaultTabs(sheetNames: string[]): {
   };
 
   const issueReportTab =
-    findBest([/^issue\s*report$/i, /issue\s*report/i, /\bissue\b/i, /\breport\b/i]) ||
+    findBest(
+      [/^issue\s*report$/i, /issue\s*report/i, /\bissue\b/i, /\breport\b/i],
+      (name) => /tongi/i.test(name)
+    ) ||
+    sheetNames.find((n) => !/tongi/i.test(n)) ||
     sheetNames[0] ||
     '';
 
@@ -543,10 +548,25 @@ export function detectDefaultTabs(sheetNames: string[]): {
     usedTabs.add(tongiOpenJobCardMatch);
   }
 
+  const tongiIssueReportMatch = sheetNames.find((name) => {
+    if (usedTabs.has(name)) return false;
+    const trimmed = name.trim();
+    return (
+      /^issue\s*report\s*\(\s*tongi\s*\)$/i.test(trimmed) ||
+      /issue\s*report.*tongi/i.test(trimmed) ||
+      /issue.*tongi/i.test(trimmed) ||
+      /tongi.*issue/i.test(trimmed)
+    );
+  });
+
+  if (tongiIssueReportMatch) {
+    usedTabs.add(tongiIssueReportMatch);
+  }
+
   const tongiStockMatch = sheetNames.find((name) => {
     if (usedTabs.has(name)) return false;
     const trimmed = name.trim();
-    if (/job\s*card/i.test(trimmed)) return false;
+    if (/job\s*card|issue/i.test(trimmed)) return false;
     return (
       /^tongi[_\s-]*stock$/i.test(trimmed) ||
       /tongi.*stock/i.test(trimmed) ||
@@ -566,6 +586,7 @@ export function detectDefaultTabs(sheetNames: string[]): {
     alternativeCodeTab: alternativeCodeMatch ?? '',
     tongiStockTab: tongiStockMatch ?? '',
     tongiOpenJobCardTab: tongiOpenJobCardMatch ?? '',
+    tongiIssueReportTab: tongiIssueReportMatch ?? '',
   };
 }
 

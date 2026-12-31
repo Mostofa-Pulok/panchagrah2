@@ -61,6 +61,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   alternativeCodeTab: '',
   tongiStockTab: '',
   tongiOpenJobCardTab: '',
+  tongiIssueReportTab: '',
   workshopName: 'PTS Panchagrah',
   multiplyOilByPackSize: true,
   startDate: '2026-11-20',

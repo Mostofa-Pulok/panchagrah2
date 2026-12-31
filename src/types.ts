@@ -202,6 +202,7 @@ export interface AppSettings {
   alternativeCodeTab?: string;
   tongiStockTab?: string;
   tongiOpenJobCardTab?: string;
+  tongiIssueReportTab?: string;
   workshopName: string;
   multiplyOilByPackSize: boolean;
   startDate: string; // YYYY-MM-DD

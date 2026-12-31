@@ -139,31 +139,52 @@ export function parseCurrentStockTab(rows: string[][], tabName: string): ParsedC
     };
   }
 
-  // Row 1 (index 0): Metadata cells D1 (index 3) and Q1 (index 16)
-  const metaRow = rows[0] || [];
-  const stockUpdatedAt = (metaRow[3] ?? '').trim();
-  const warehouseUpdatedAt = (metaRow[16] ?? '').trim();
+  // Detect header row (Current Stock uses Row 2 index 1 with Row 1 D1/Q1 metadata;
+  // Tongi_Stock or other tabs may put headers directly on Row 1 index 0)
+  const scoreHeaderRow = (row: string[] | undefined): number => {
+    const cells = (row || []).map(normalizeHeader);
+    let score = 0;
+    for (const t of [
+      'itemcode',
+      'item code',
+      'part no',
+      'mrp',
+      'qty',
+      'discription',
+      'description',
+      'group',
+      'f l',
+      'fl',
+      'location',
+      'spd stock',
+      'ob spd stock',
+    ]) {
+      if (cells.some((c) => c === t || c.includes(t))) score += 1;
+    }
+    return score;
+  };
 
-  // Header is explicitly in Row 2 (index 1); fallback scan if Row 2 is blank
   let headerIdx = 1;
-  const row2Tokens = (rows[1] || []).map(normalizeHeader).filter(Boolean);
-  if (row2Tokens.length < 3) {
-    let best = 0;
-    let bestScore = -1;
+  const row2Score = scoreHeaderRow(rows[1]);
+  const row1Score = scoreHeaderRow(rows[0]);
+  if (row2Score < 2) {
+    let best = row1Score > 0 ? 0 : 1;
+    let bestScore = row1Score;
     const scanLimit = Math.min(rows.length, 6);
-    for (let i = 0; i < scanLimit; i++) {
-      const cells = (rows[i] || []).map(normalizeHeader);
-      let score = 0;
-      for (const t of ['itemcode', 'item code', 'mrp', 'qty', 'discription', 'description', 'group', 'spd stock', 'ob spd stock']) {
-        if (cells.some((c) => c === t || c.includes(t))) score += 1;
-      }
-      if (score > bestScore) {
-        bestScore = score;
+    for (let i = 1; i < scanLimit; i++) {
+      const s = scoreHeaderRow(rows[i]);
+      if (s >= bestScore) {
+        bestScore = s;
         best = i;
       }
     }
     headerIdx = best;
   }
+
+  // Row 1 (index 0): Metadata cells D1 (index 3) and Q1 (index 16) when header is below Row 1
+  const metaRow = headerIdx > 0 ? rows[0] || [] : [];
+  const stockUpdatedAt = headerIdx > 0 ? (metaRow[3] ?? '').trim() : '';
+  const warehouseUpdatedAt = headerIdx > 0 ? (metaRow[16] ?? '').trim() : '';
 
   const headers = rows[headerIdx] || [];
   const dataRows = rows.slice(headerIdx + 1);

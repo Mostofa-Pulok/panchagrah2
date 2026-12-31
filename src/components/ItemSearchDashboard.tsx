@@ -30,10 +30,20 @@ interface ItemSearchDashboardProps {
   parsedCurrentStock: ParsedCurrentStock | null;
   parsedIssues: ParsedIssueReport | null;
   parsedOpenJobCards: ParsedOpenJobCards | null;
+  parsedTongiStock: ParsedCurrentStock | null;
+  parsedTongiIssues: ParsedIssueReport | null;
+  parsedTongiOpenJobCards: ParsedOpenJobCards | null;
+  currentStockTabName?: string;
+  tongiStockTabName?: string;
+  issueReportTabName?: string;
+  openJobCardTabName?: string;
+  tongiIssueReportTabName?: string;
+  tongiOpenJobCardTabName?: string;
   isLoading: boolean;
   onOpenSetup: () => void;
 }
 
+type StockSourceKey = 'current' | 'tongi';
 type QtyFilter = 'ALL' | 'IN_STOCK' | 'OUT_OF_STOCK';
 
 interface MatchResult {
@@ -157,9 +167,19 @@ export function ItemSearchDashboard({
   parsedCurrentStock,
   parsedIssues,
   parsedOpenJobCards,
+  parsedTongiStock,
+  parsedTongiIssues,
+  parsedTongiOpenJobCards,
+  currentStockTabName = 'Current Stock',
+  tongiStockTabName = 'Tongi_Stock',
+  issueReportTabName = 'Issue Report',
+  openJobCardTabName = 'All Open JobCard',
+  tongiIssueReportTabName = 'Issue Report (Tongi)',
+  tongiOpenJobCardTabName = 'All Open JobCard (Tongi)',
   isLoading,
   onOpenSetup,
 }: ItemSearchDashboardProps) {
+  const [stockSource, setStockSource] = useState<StockSourceKey>('current');
   const [codeQuery, setCodeQuery] = useState('');
   const [descQuery, setDescQuery] = useState('');
   const [flFilter, setFlFilter] = useState<string>('ALL');
@@ -171,6 +191,24 @@ export function ItemSearchDashboard({
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [selectedItem, setSelectedItem] = useState<CurrentStockEntry | null>(null);
   const [drawerModelFilter, setDrawerModelFilter] = useState<string>('ALL');
+
+  const activeStock = stockSource === 'tongi' ? parsedTongiStock : parsedCurrentStock;
+  const activeIssues = stockSource === 'tongi' ? parsedTongiIssues : parsedIssues;
+  const activeOpenJobCards =
+    stockSource === 'tongi' ? parsedTongiOpenJobCards : parsedOpenJobCards;
+  const activeStockLabel = stockSource === 'tongi' ? tongiStockTabName : currentStockTabName;
+  const activeIssueLabel = stockSource === 'tongi' ? tongiIssueReportTabName : issueReportTabName;
+  const activeJobCardLabel =
+    stockSource === 'tongi' ? tongiOpenJobCardTabName : openJobCardTabName;
+
+  const handleSwitchStockSource = (next: StockSourceKey) => {
+    if (next === stockSource) return;
+    setStockSource(next);
+    setFlFilter('ALL');
+    setSelectedItem(null);
+    setDrawerModelFilter('ALL');
+    setVisibleLimit(60);
+  };
   const { panelRef: drawerPanelRef, swipeHandlers: drawerSwipeHandlers } = useDrawerBackAndSwipe(
     Boolean(selectedItem),
     () => setSelectedItem(null),
@@ -187,30 +225,30 @@ export function ItemSearchDashboard({
     return () => window.removeEventListener('keydown', onKey);
   }, [selectedItem]);
 
-  // Reset pagination when filters change
+  // Reset pagination when filters or source tab change
   useEffect(() => {
     setVisibleLimit(60);
-  }, [codeQuery, descQuery, flFilter, qtyFilter, locationFilter, modelFilter]);
+  }, [stockSource, codeQuery, descQuery, flFilter, qtyFilter, locationFilter, modelFilter]);
 
   // Reset drawer model filter whenever switching items
   useEffect(() => {
     setDrawerModelFilter('ALL');
-  }, [selectedItem?.normalizedCode]);
+  }, [selectedItem?.normalizedCode, stockSource]);
 
-  // Build fast index of Issue Report -> All Open JobCard -> Model usage per normalized item code
+  // Build fast index of Active Issue Report -> Active Open JobCard -> Model usage per normalized item code
   const usageIndex = useMemo(() => {
     const byCode = new Map<string, ItemUsageEvent[]>();
-    if (!parsedIssues) return byCode;
+    if (!activeIssues) return byCode;
 
-    for (let i = 0; i < parsedIssues.rawRows.length; i++) {
-      const row = parsedIssues.rawRows[i];
+    for (let i = 0; i < activeIssues.rawRows.length; i++) {
+      const row = activeIssues.rawRows[i];
       if (!row.normalizedCode) continue;
       if (isTransferLike(row.issueType, row.purchaseType)) continue;
 
       const compactKey = compactJobCardKey(row.jobCardNo);
       const jcLookup =
-        parsedOpenJobCards?.byJobCard.get(row.normalizedJobCard) ??
-        (compactKey ? parsedOpenJobCards?.byCompactJobCard.get(compactKey) : undefined);
+        activeOpenJobCards?.byJobCard.get(row.normalizedJobCard) ??
+        (compactKey ? activeOpenJobCards?.byCompactJobCard.get(compactKey) : undefined);
 
       const resolvedModel = (jcLookup?.model || row.model || '').trim() || 'Unknown Model';
 
@@ -245,7 +283,7 @@ export function ItemSearchDashboard({
     }
 
     return byCode;
-  }, [parsedIssues, parsedOpenJobCards]);
+  }, [activeIssues, activeOpenJobCards]);
 
   // Fast summary count (usage count & distinct model count) for list rows
   const usageStatsMap = useMemo(() => {
@@ -263,10 +301,10 @@ export function ItemSearchDashboard({
     return map;
   }, [usageIndex]);
 
-  // Dynamically discover all F/L values in Current Stock
+  // Dynamically discover all F/L values in the active stock tab
   const flOptions = useMemo(() => {
     const counts = new Map<string, number>();
-    const entries = parsedCurrentStock?.entries ?? [];
+    const entries = activeStock?.entries ?? [];
     for (const e of entries) {
       const key = e.fastLocal.trim().toUpperCase() || '__EMPTY__';
       counts.set(key, (counts.get(key) ?? 0) + 1);
@@ -282,7 +320,7 @@ export function ItemSearchDashboard({
         if (b.key === '__EMPTY__') return -1;
         return b.count - a.count || a.label.localeCompare(b.label);
       });
-  }, [parsedCurrentStock]);
+  }, [activeStock]);
 
   const codeTokens = useMemo(() => tokenizeQuery(codeQuery), [codeQuery]);
   const descTokens = useMemo(() => tokenizeQuery(descQuery), [descQuery]);
@@ -292,7 +330,7 @@ export function ItemSearchDashboard({
 
   // Dedicated independent filtering & scoring for Item Code (start/middle/end + multi-fragment) and Description
   const results = useMemo<MatchResult[]>(() => {
-    const entries = parsedCurrentStock?.entries ?? [];
+    const entries = activeStock?.entries ?? [];
     if (entries.length === 0) return [];
 
     const locQ = locationFilter.trim().toLowerCase();
@@ -422,7 +460,7 @@ export function ItemSearchDashboard({
 
     return out;
   }, [
-    parsedCurrentStock,
+    activeStock,
     flFilter,
     qtyFilter,
     locationFilter,
@@ -556,16 +594,28 @@ export function ItemSearchDashboard({
       modelFilter.trim()
   );
 
-  if (!parsedCurrentStock && !isLoading) {
+  const shownResults = results.slice(0, visibleLimit);
+  const maxModelCount = Math.max(1, selectedUsage?.models[0]?.jobCount ?? 1);
+
+  const handleSearchSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const active = document.activeElement;
+    if (active instanceof HTMLElement) {
+      active.blur();
+    }
+  };
+
+  if (!parsedCurrentStock && !parsedTongiStock && !isLoading) {
     return (
       <section className="bg-white border border-slate-200 rounded-xl p-8 text-center">
         <div className="mx-auto w-12 h-12 rounded-xl bg-blue-50 text-[#1e40af] flex items-center justify-center mb-3">
           <Package className="w-6 h-6" aria-hidden="true" />
         </div>
-        <h2 className="text-base font-semibold text-slate-900">Current Stock Tab Not Loaded</h2>
+        <h2 className="text-base font-semibold text-slate-900">Stock Tabs Not Loaded</h2>
         <p className="text-sm text-slate-600 mt-1 max-w-md mx-auto">
-          Connect your Google Sheet or verify the <strong className="font-mono">Current Stock</strong>{' '}
-          tab in Sheet Setup to search spare parts instantly.
+          Connect your Google Sheet or verify <strong className="font-mono">Current Stock</strong>{' '}
+          / <strong className="font-mono">Tongi_Stock</strong> in Sheet Setup to search spare
+          parts instantly.
         </p>
         <button
           type="button"
@@ -578,128 +628,41 @@ export function ItemSearchDashboard({
     );
   }
 
-  const shownResults = results.slice(0, visibleLimit);
-  const maxModelCount = Math.max(1, selectedUsage?.models[0]?.jobCount ?? 1);
-
   return (
     <>
-      <div className="space-y-4 sm:space-y-5">
+      <div className="space-y-2.5 sm:space-y-5">
         {/* Vibrant Focal Search Console */}
-        <section className="rounded-2xl bg-gradient-to-br from-[#0f2964] via-[#1d4ed8] to-[#0e7490] p-5 sm:p-6 text-white shadow-sm">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-4">
-            <div>
-              <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Item Search</h1>
-              <p className="text-xs sm:text-sm text-blue-100 mt-0.5">
+        <section className="rounded-xl sm:rounded-2xl bg-gradient-to-br from-[#0f2964] via-[#1d4ed8] to-[#0e7490] p-3 sm:p-6 text-white shadow-sm">
+          <div className="flex items-start sm:items-end justify-between gap-2 mb-2 sm:mb-4">
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-2xl font-bold tracking-tight leading-tight">
+                Item Search
+              </h1>
+              <p className="hidden sm:block text-xs sm:text-sm text-blue-100 mt-0.5">
                 Search separately by <span className="text-white font-medium">Item Code</span> (first,
                 middle, or last digits like <span className="font-mono text-white">2527 0145</span>)
                 and <span className="text-white font-medium">Description</span> — or use both together.
               </p>
             </div>
-            <div className="text-xs text-blue-100 font-mono tabular-nums whitespace-nowrap">
-              {(parsedCurrentStock?.entries.length ?? 0).toLocaleString('en-US')} total SKUs
-              {parsedCurrentStock?.stockUpdatedAt ? ` · ${parsedCurrentStock.stockUpdatedAt}` : ''}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {/* Item Code Search Bar */}
-            <div>
-              <label
-                htmlFor="item-code-search"
-                className="block text-[11px] font-semibold uppercase tracking-wide text-blue-100 mb-1"
-              >
-                Item Code
-              </label>
-              <div className="relative">
-                <Search
-                  className="w-4 h-4 sm:w-5 sm:h-5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                  aria-hidden="true"
-                />
-                <input
-                  id="item-code-search"
-                  type="text"
-                  value={codeQuery}
-                  onChange={(e) => setCodeQuery(e.target.value)}
-                  placeholder="Any digits (e.g. 130145 or 2527 0145)..."
-                  aria-label="Search by item code"
-                  autoComplete="off"
-                  spellCheck={false}
-                  className="w-full h-12 sm:h-13 pl-10 sm:pl-11 pr-10 text-sm sm:text-base font-mono font-medium bg-white text-slate-900 placeholder:font-sans placeholder:text-slate-400 rounded-xl border-0 shadow-sm focus:outline-none focus:ring-4 focus:ring-cyan-300/40"
-                />
-                {codeQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setCodeQuery('')}
-                    aria-label="Clear item code search"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
-                  >
-                    <X className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Description Search Bar */}
-            <div>
-              <label
-                htmlFor="item-desc-search"
-                className="block text-[11px] font-semibold uppercase tracking-wide text-blue-100 mb-1"
-              >
-                Description
-              </label>
-              <div className="relative">
-                <Search
-                  className="w-4 h-4 sm:w-5 sm:h-5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                  aria-hidden="true"
-                />
-                <input
-                  id="item-desc-search"
-                  type="text"
-                  value={descQuery}
-                  onChange={(e) => setDescQuery(e.target.value)}
-                  placeholder="Part name or size (e.g. oil filter, 380)..."
-                  aria-label="Search by description"
-                  autoComplete="off"
-                  spellCheck={false}
-                  className="w-full h-12 sm:h-13 pl-10 sm:pl-11 pr-10 text-sm sm:text-base font-medium bg-white text-slate-900 placeholder:text-slate-400 rounded-xl border-0 shadow-sm focus:outline-none focus:ring-4 focus:ring-cyan-300/40"
-                />
-                {descQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setDescQuery('')}
-                    aria-label="Clear description search"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
-                  >
-                    <X className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Interactive Compact Filter Row right inside the console */}
-          <div className="mt-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Qty Toggle — Default ALL (includes zero stock) */}
+            <div className="flex flex-col items-end gap-1 shrink-0">
               <div
                 role="group"
-                aria-label="Stock quantity filter"
-                className="inline-flex items-center bg-white/15 backdrop-blur-sm p-1 rounded-lg"
+                aria-label="Select stock source tab"
+                className="inline-flex items-center bg-white/15 backdrop-blur-sm p-0.5 rounded-lg"
               >
                 {(
                   [
-                    { id: 'ALL', label: 'All Stock' },
-                    { id: 'IN_STOCK', label: 'In Stock (> 0)' },
-                    { id: 'OUT_OF_STOCK', label: 'Zero Stock' },
-                  ] as { id: QtyFilter; label: string }[]
+                    { id: 'current', label: currentStockTabName || 'Current Stock' },
+                    { id: 'tongi', label: tongiStockTabName || 'Tongi_Stock' },
+                  ] as { id: StockSourceKey; label: string }[]
                 ).map((opt) => {
-                  const active = qtyFilter === opt.id;
+                  const active = stockSource === opt.id;
                   return (
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => setQtyFilter(opt.id)}
-                      className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                      onClick={() => handleSwitchStockSource(opt.id)}
+                      className={`px-2 sm:px-2.5 py-0.5 sm:py-1 text-[10.5px] sm:text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                         active
                           ? 'bg-white text-[#0f2964] shadow-sm'
                           : 'text-blue-50 hover:text-white hover:bg-white/10'
@@ -710,111 +673,244 @@ export function ItemSearchDashboard({
                   );
                 })}
               </div>
-
-              {/* F/L Segmented Buttons — Default ALL */}
-              <div
-                role="group"
-                aria-label="F/L filter"
-                className="inline-flex flex-wrap items-center bg-white/15 backdrop-blur-sm p-1 rounded-lg"
-              >
-                <button
-                  type="button"
-                  onClick={() => setFlFilter('ALL')}
-                  className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                    flFilter === 'ALL'
-                      ? 'bg-white text-[#0f2964] shadow-sm'
-                      : 'text-blue-50 hover:text-white hover:bg-white/10'
-                  }`}
-                >
-                  All F/L
-                </button>
-                {flOptions.map((opt) => {
-                  const active = flFilter === opt.key;
-                  return (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      onClick={() => setFlFilter(opt.key)}
-                      className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                        active
-                          ? 'bg-white text-[#0f2964] shadow-sm'
-                          : 'text-blue-50 hover:text-white hover:bg-white/10'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
+              <div className="text-[10.5px] sm:text-xs text-blue-100 font-mono tabular-nums whitespace-nowrap">
+                <span className="sm:hidden">
+                  {(activeStock?.entries.length ?? 0).toLocaleString('en-US')} SKUs
+                </span>
+                <span className="hidden sm:inline">
+                  {(activeStock?.entries.length ?? 0).toLocaleString('en-US')} total SKUs
+                  {activeStock?.stockUpdatedAt ? ` · ${activeStock.stockUpdatedAt}` : ''}
+                </span>
               </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowExtraFilters((prev) => !prev)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
-                  showExtraFilters || locationFilter || modelFilter
-                    ? 'bg-white text-[#0f2964] border-white'
-                    : 'bg-white/10 text-white border-white/25 hover:bg-white/20'
-                }`}
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-                Location / Model
-              </button>
-
-              {hasAnyFilter && (
-                <button
-                  type="button"
-                  onClick={resetAllFilters}
-                  className="px-3 py-1.5 text-xs font-semibold text-cyan-100 hover:text-white underline cursor-pointer whitespace-nowrap"
-                >
-                  Reset
-                </button>
-              )}
             </div>
           </div>
 
-          {/* Optional Location & Model secondary filters */}
-          {(showExtraFilters || locationFilter || modelFilter) && (
-            <div className="mt-3 pt-3 border-t border-white/20 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <label className="relative block">
-                <MapPin
-                  className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                  aria-hidden="true"
-                />
-                <input
-                  type="text"
-                  value={locationFilter}
-                  onChange={(e) => setLocationFilter(e.target.value)}
-                  placeholder="Filter by bin Location (e.g. 102-02)..."
-                  className="w-full h-10 pl-9 pr-3 text-sm bg-white text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-cyan-300/60"
-                />
-              </label>
+          <form onSubmit={handleSearchSubmit} noValidate>
+            <button type="submit" className="hidden" aria-hidden="true" tabIndex={-1} />
 
-              <label className="relative block">
-                <Truck
-                  className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                  aria-hidden="true"
-                />
-                <input
-                  type="text"
-                  value={modelFilter}
-                  onChange={(e) => setModelFilter(e.target.value)}
-                  placeholder="Filter by vehicle Model (e.g. 1618, ACE)..."
-                  className="w-full h-10 pl-9 pr-3 text-sm bg-white text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-cyan-300/60"
-                />
-              </label>
+            <div className="grid grid-cols-2 gap-2 sm:gap-3">
+              {/* Item Code Search Bar */}
+              <div>
+                <label
+                  htmlFor="item-code-search"
+                  className="sr-only sm:not-sr-only sm:block text-[11px] font-semibold uppercase tracking-wide text-blue-100 mb-1"
+                >
+                  Item Code
+                </label>
+                <div className="relative">
+                  <Search
+                    className="w-3.5 h-3.5 sm:w-5 sm:h-5 text-slate-400 absolute left-2.5 sm:left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="item-code-search"
+                    type="text"
+                    enterKeyHint="search"
+                    value={codeQuery}
+                    onChange={(e) => setCodeQuery(e.target.value)}
+                    placeholder="Code (2527 0145)"
+                    aria-label="Search by item code"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="w-full h-9 sm:h-13 pl-8 sm:pl-11 pr-7 sm:pr-10 text-xs sm:text-base font-mono font-medium bg-white text-slate-900 placeholder:font-sans placeholder:text-slate-400 rounded-lg sm:rounded-xl border-0 shadow-sm focus:outline-none focus:ring-2 sm:focus:ring-4 focus:ring-cyan-300/40"
+                  />
+                  {codeQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setCodeQuery('')}
+                      aria-label="Clear item code search"
+                      className="absolute right-1 sm:right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 sm:w-7 sm:h-7 rounded-md sm:rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Description Search Bar */}
+              <div>
+                <label
+                  htmlFor="item-desc-search"
+                  className="sr-only sm:not-sr-only sm:block text-[11px] font-semibold uppercase tracking-wide text-blue-100 mb-1"
+                >
+                  Description
+                </label>
+                <div className="relative">
+                  <Search
+                    className="w-3.5 h-3.5 sm:w-5 sm:h-5 text-slate-400 absolute left-2.5 sm:left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="item-desc-search"
+                    type="text"
+                    enterKeyHint="search"
+                    value={descQuery}
+                    onChange={(e) => setDescQuery(e.target.value)}
+                    placeholder="Description / part"
+                    aria-label="Search by description"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="w-full h-9 sm:h-13 pl-8 sm:pl-11 pr-7 sm:pr-10 text-xs sm:text-base font-medium bg-white text-slate-900 placeholder:text-slate-400 rounded-lg sm:rounded-xl border-0 shadow-sm focus:outline-none focus:ring-2 sm:focus:ring-4 focus:ring-cyan-300/40"
+                  />
+                  {descQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setDescQuery('')}
+                      aria-label="Clear description search"
+                      className="absolute right-1 sm:right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 sm:w-7 sm:h-7 rounded-md sm:rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
-          )}
+
+            {/* Interactive Compact Filter Row — single scrollable line on mobile */}
+            <div className="mt-2 sm:mt-4 flex flex-nowrap sm:flex-wrap lg:items-center justify-between gap-1.5 sm:gap-3 overflow-x-auto sm:overflow-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+                {/* Qty Toggle — Default ALL (includes zero stock) */}
+                <div
+                  role="group"
+                  aria-label="Stock quantity filter"
+                  className="inline-flex items-center bg-white/15 backdrop-blur-sm p-0.5 sm:p-1 rounded-lg shrink-0"
+                >
+                  {(
+                    [
+                      { id: 'ALL', label: 'All Stock', shortLabel: 'All' },
+                      { id: 'IN_STOCK', label: 'In Stock (> 0)', shortLabel: '>0' },
+                      { id: 'OUT_OF_STOCK', label: 'Zero Stock', shortLabel: '0' },
+                    ] as { id: QtyFilter; label: string; shortLabel: string }[]
+                  ).map((opt) => {
+                    const active = qtyFilter === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setQtyFilter(opt.id)}
+                        className={`px-2 sm:px-3 py-1 sm:py-1.5 text-[11px] sm:text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                          active
+                            ? 'bg-white text-[#0f2964] shadow-sm'
+                            : 'text-blue-50 hover:text-white hover:bg-white/10'
+                        }`}
+                      >
+                        <span className="sm:hidden">{opt.shortLabel}</span>
+                        <span className="hidden sm:inline">{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* F/L Segmented Buttons — Default ALL */}
+                <div
+                  role="group"
+                  aria-label="F/L filter"
+                  className="inline-flex flex-nowrap sm:flex-wrap items-center bg-white/15 backdrop-blur-sm p-0.5 sm:p-1 rounded-lg shrink-0"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setFlFilter('ALL')}
+                    className={`px-2 sm:px-2.5 py-1 sm:py-1.5 text-[11px] sm:text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                      flFilter === 'ALL'
+                        ? 'bg-white text-[#0f2964] shadow-sm'
+                        : 'text-blue-50 hover:text-white hover:bg-white/10'
+                    }`}
+                  >
+                    <span className="sm:hidden">All</span>
+                    <span className="hidden sm:inline">All F/L</span>
+                  </button>
+                  {flOptions.map((opt) => {
+                    const active = flFilter === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => setFlFilter(opt.key)}
+                        className={`px-2 sm:px-2.5 py-1 sm:py-1.5 text-[11px] sm:text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                          active
+                            ? 'bg-white text-[#0f2964] shadow-sm'
+                            : 'text-blue-50 hover:text-white hover:bg-white/10'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowExtraFilters((prev) => !prev)}
+                  aria-label="Location and Model filters"
+                  className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 sm:py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                    showExtraFilters || locationFilter || modelFilter
+                      ? 'bg-white text-[#0f2964] border-white'
+                      : 'bg-white/10 text-white border-white/25 hover:bg-white/20'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3 h-3 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
+                  <span className="sm:hidden">Loc/Mod</span>
+                  <span className="hidden sm:inline">Location / Model</span>
+                </button>
+
+                {hasAnyFilter && (
+                  <button
+                    type="button"
+                    onClick={resetAllFilters}
+                    className="px-1.5 sm:px-3 py-1 sm:py-1.5 text-[11px] sm:text-xs font-semibold text-cyan-100 hover:text-white underline cursor-pointer whitespace-nowrap"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Optional Location & Model secondary filters */}
+            {(showExtraFilters || locationFilter || modelFilter) && (
+              <div className="mt-2 sm:mt-3 pt-2 sm:pt-3 border-t border-white/20 grid grid-cols-2 gap-2 sm:gap-2.5">
+                <label className="relative block">
+                  <MapPin
+                    className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-400 absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="text"
+                    enterKeyHint="search"
+                    value={locationFilter}
+                    onChange={(e) => setLocationFilter(e.target.value)}
+                    placeholder="Location (102-02)"
+                    className="w-full h-9 sm:h-10 pl-8 sm:pl-9 pr-2.5 sm:pr-3 text-xs sm:text-sm bg-white text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-cyan-300/60"
+                  />
+                </label>
+
+                <label className="relative block">
+                  <Truck
+                    className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-400 absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="text"
+                    enterKeyHint="search"
+                    value={modelFilter}
+                    onChange={(e) => setModelFilter(e.target.value)}
+                    placeholder="Model (1618, ACE)"
+                    className="w-full h-9 sm:h-10 pl-8 sm:pl-9 pr-2.5 sm:pr-3 text-xs sm:text-sm bg-white text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-cyan-300/60"
+                  />
+                </label>
+              </div>
+            )}
+          </form>
         </section>
 
         {/* Clean Unboxed Summary Strip */}
-        <section className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs sm:text-sm text-slate-600">
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+        <section className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 px-0.5 sm:px-1 text-[11px] sm:text-sm text-slate-600">
+          <div className="flex flex-wrap items-center gap-x-2 sm:gap-x-2.5 gap-y-0.5 sm:gap-y-1">
             <span className="font-semibold text-slate-900 font-mono tabular-nums">
               {resultStats.total.toLocaleString('en-US')}
             </span>
-            <span>matching items</span>
+            <span>matching</span>
             <span aria-hidden="true" className="text-slate-300">
               ·
             </span>
@@ -838,13 +934,34 @@ export function ItemSearchDashboard({
               </>
             )}
           </div>
-          <div className="text-xs text-slate-500">
+          <div className="hidden sm:block text-xs text-slate-500">
             Click any item to see which models used it
           </div>
         </section>
 
-        {/* Empty Search Result */}
-        {results.length === 0 ? (
+        {/* Selected Stock Tab Not Loaded State */}
+        {!activeStock && !isLoading ? (
+          <section className="bg-white border border-slate-200 rounded-xl p-8 text-center">
+            <div className="mx-auto w-11 h-11 rounded-xl bg-blue-50 text-[#1e40af] flex items-center justify-center mb-3">
+              <Package className="w-5 h-5" aria-hidden="true" />
+            </div>
+            <h2 className="text-base font-semibold text-slate-900">
+              {activeStockLabel} Tab Not Loaded
+            </h2>
+            <p className="text-sm text-slate-600 mt-1 max-w-md mx-auto">
+              Verify <strong className="font-mono">{activeStockLabel}</strong> (along with{' '}
+              <strong className="font-mono">{activeIssueLabel}</strong> and{' '}
+              <strong className="font-mono">{activeJobCardLabel}</strong>) in Sheet Setup.
+            </p>
+            <button
+              type="button"
+              onClick={onOpenSetup}
+              className="mt-4 px-4 py-2 text-xs font-semibold text-white bg-[#1e40af] rounded-lg hover:bg-[#1e3a8a] cursor-pointer"
+            >
+              Open Sheet Setup
+            </button>
+          </section>
+        ) : results.length === 0 ? (
           <section className="bg-white border border-slate-200 rounded-xl p-10 text-center">
             <div className="mx-auto w-11 h-11 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center mb-3">
               <Search className="w-5 h-5" aria-hidden="true" />
@@ -1207,7 +1324,7 @@ export function ItemSearchDashboard({
                 <div className="bg-white border border-slate-200 rounded-xl p-3.5">
                   <div className="text-[11px] font-medium text-slate-500 flex items-center gap-1">
                     <Boxes className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
-                    Current Stock
+                    {activeStockLabel}
                   </div>
                   <div
                     className={`text-2xl font-bold font-mono tabular-nums mt-1 ${getStockColor(
@@ -1312,7 +1429,8 @@ export function ItemSearchDashboard({
                       Model Usage Dashboard
                     </h2>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Matched from Issue Report → Job Card No → All Open JobCard → Vehicle Model
+                      Matched from {activeIssueLabel} → Job Card No → {activeJobCardLabel} → Vehicle
+                      Model
                     </p>
                   </div>
                 </div>
@@ -1351,9 +1469,9 @@ export function ItemSearchDashboard({
                 {selectedUsage.models.length === 0 ? (
                   <div className="rounded-lg bg-slate-50 border border-dashed border-slate-200 p-6 text-center text-xs text-slate-600">
                     No issue history found for <strong className="font-mono">{selectedItem.itemCode}</strong>
-                    {!parsedIssues
-                      ? ' — Issue Report tab is not loaded yet.'
-                      : ' in the loaded Issue Report.'}
+                    {!activeIssues
+                      ? ` — ${activeIssueLabel} tab is not loaded yet.`
+                      : ` in ${activeIssueLabel}.`}
                   </div>
                 ) : (
                   <>

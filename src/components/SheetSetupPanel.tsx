@@ -26,6 +26,7 @@ interface SheetSetupPanelProps {
   alternativeCodeHeaderStatus?: HeaderMatchStatus | null;
   tongiStockHeaderStatus?: HeaderMatchStatus | null;
   tongiOpenJobCardHeaderStatus?: HeaderMatchStatus | null;
+  tongiIssueReportHeaderStatus?: HeaderMatchStatus | null;
   currentStockMeta?: { stockUpdatedAt: string; warehouseUpdatedAt: string } | null;
   lookupDiagnostics: ComputedReport['lookupDiagnostics'] | null;
   isLoading: boolean;
@@ -49,6 +50,7 @@ export function SheetSetupPanel({
   alternativeCodeHeaderStatus,
   tongiStockHeaderStatus,
   tongiOpenJobCardHeaderStatus,
+  tongiIssueReportHeaderStatus,
   currentStockMeta,
   lookupDiagnostics,
   isLoading,
@@ -73,6 +75,9 @@ export function SheetSetupPanel({
   const [tongiOpenJobCardTab, setTongiOpenJobCardTab] = useState(
     settings.tongiOpenJobCardTab ?? ''
   );
+  const [tongiIssueReportTab, setTongiIssueReportTab] = useState(
+    settings.tongiIssueReportTab ?? ''
+  );
   const [localError, setLocalError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -92,6 +97,7 @@ export function SheetSetupPanel({
     setAlternativeCodeTab(settings.alternativeCodeTab ?? '');
     setTongiStockTab(settings.tongiStockTab ?? '');
     setTongiOpenJobCardTab(settings.tongiOpenJobCardTab ?? '');
+    setTongiIssueReportTab(settings.tongiIssueReportTab ?? '');
   }, [settings]);
 
   const handleLoadSheet = async (e: React.FormEvent) => {
@@ -121,6 +127,7 @@ export function SheetSetupPanel({
       alternativeCodeTab,
       tongiStockTab,
       tongiOpenJobCardTab,
+      tongiIssueReportTab,
       workshopName: workshopName.trim() || 'PTS Panchagrah',
     });
   };
@@ -508,6 +515,33 @@ export function SheetSetupPanel({
 
               <div>
                 <label
+                  htmlFor="tongi-issue-report-tab-select"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  Issue Report (Tongi) Tab
+                  {tongiIssueReportHeaderStatus && (
+                    <span className="ml-1.5 font-mono text-[11px] font-normal text-slate-500">
+                      · {tongiIssueReportHeaderStatus.rowCount} rows
+                    </span>
+                  )}
+                </label>
+                <select
+                  id="tongi-issue-report-tab-select"
+                  value={tongiIssueReportTab}
+                  onChange={(e) => setTongiIssueReportTab(e.target.value)}
+                  className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
+                >
+                  <option value="">None (optional · for Tongi_Stock)</option>
+                  {metadata.sheetNames.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
                   htmlFor="workshop-name-input"
                   className="block text-xs font-medium text-slate-700 mb-1.5"
                 >
@@ -664,6 +698,7 @@ export function SheetSetupPanel({
               { label: 'Alternative Code', status: alternativeCodeHeaderStatus },
               { label: 'Tongi_Stock (Estimate F/L)', status: tongiStockHeaderStatus },
               { label: 'All Open JobCard (Tongi)', status: tongiOpenJobCardHeaderStatus },
+              { label: 'Issue Report (Tongi)', status: tongiIssueReportHeaderStatus },
             ].map(({ label, status }) =>
               status ? (
                 <div key={label} className="space-y-2">
