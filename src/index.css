@@ -208,7 +208,7 @@
 /* Dedicated A4 Portrait Fit-to-Width print styling for Sales GoodWill */
 @page goodwill-portrait {
   size: A4 portrait;
-  margin: 8mm 6mm;
+  margin: 0.7in 0.35in 0.5in 0.35in;
 }
 
 .goodwill-print-table {
@@ -239,6 +239,14 @@
     display: none !important;
   }
 
+  .goodwill-print-page {
+    display: flex !important;
+    flex-direction: column !important;
+    width: 100% !important;
+    min-height: 10.25in !important;
+    box-sizing: border-box !important;
+  }
+
   .goodwill-print-header {
     padding: 0 0 8px 0 !important;
   }
@@ -252,6 +260,20 @@
     font-size: 9pt !important;
     line-height: 1.25 !important;
     margin-top: 2px !important;
+  }
+
+  .goodwill-print-header p.goodwill-header-gap {
+    margin-top: 10px !important;
+  }
+
+  .goodwill-print-page-footer {
+    margin-top: auto !important;
+    padding-top: 8px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    font-size: 7.5pt !important;
+    color: #000000 !important;
   }
 
   .goodwill-table-scroll {
@@ -498,6 +520,59 @@
   animation: speedo-curtain-exit 420ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
 }
 
+/* Double-flash highway headlight blink for approaching loading trucks */
+@keyframes truck-headlight-bulb-blink {
+  0%, 100% {
+    opacity: 0.18;
+  }
+  12%, 28% {
+    opacity: 1;
+  }
+  38% {
+    opacity: 0.22;
+  }
+  50%, 66% {
+    opacity: 1;
+  }
+  78% {
+    opacity: 0.18;
+  }
+}
+
+@keyframes truck-headlight-beam-blink {
+  0%, 100% {
+    opacity: 0.12;
+  }
+  12%, 28% {
+    opacity: 1;
+  }
+  38% {
+    opacity: 0.18;
+  }
+  50%, 66% {
+    opacity: 0.96;
+  }
+  78% {
+    opacity: 0.14;
+  }
+}
+
+.truck-headlight-blink {
+  animation: truck-headlight-bulb-blink 1.15s ease-in-out infinite;
+}
+
+.truck-headlight-beam-blink {
+  animation: truck-headlight-beam-blink 1.15s ease-in-out infinite;
+}
+
+.truck-headlight-blink-alt {
+  animation: truck-headlight-bulb-blink 1.15s ease-in-out 0.28s infinite;
+}
+
+.truck-headlight-beam-blink-alt {
+  animation: truck-headlight-beam-blink 1.15s ease-in-out 0.28s infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-speedo-peak,
   .animate-speedo-boom,
@@ -508,7 +583,11 @@
   .speedo-brand-metallic,
   .animate-speedo-rule,
   .animate-speedo-sub,
-  .animate-speedo-exit {
+  .animate-speedo-exit,
+  .truck-headlight-blink,
+  .truck-headlight-beam-blink,
+  .truck-headlight-blink-alt,
+  .truck-headlight-beam-blink-alt {
     animation-duration: 1ms !important;
     animation-delay: 0ms !important;
   }

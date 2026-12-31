@@ -6,12 +6,14 @@ import {
 import {
   clearCachedSheetPayload,
   computePayloadSignature,
+  computeTabSignaturesMap,
   detectDefaultTabs,
   fetchAllFromAppsScript,
   fetchSheetVersion,
   getEnvAppsScriptUrl,
   getQueryAppsScriptUrl,
   loadCachedSheetPayload,
+  mergeChangedTabs,
   saveCachedSheetPayload,
   type DirectSheetPayload,
 } from './services/appsScript';
@@ -216,6 +218,8 @@ export default function App() {
   const isSyncingRef = useRef(false);
   const knownVersionRef = useRef<string | null>(null);
   const lastSignatureRef = useRef<string | null>(null);
+  const tabSignaturesRef = useRef<Record<string, string> | null>(null);
+  const rawPayloadRef = useRef<DirectSheetPayload | null>(null);
   const supportsVersionRef = useRef<boolean | null>(null);
   const lastSilentFetchAtRef = useRef<number>(0);
 
@@ -308,11 +312,16 @@ export default function App() {
     (
       payload: DirectSheetPayload,
       preferred?: Partial<AppSettings>,
-      options?: { allowEmptyOverrides?: boolean }
+      options?: { allowEmptyOverrides?: boolean; changedTabs?: Set<string> }
     ) => {
       const sheetNames = payload.metadata.sheetNames;
       const detected = detectDefaultTabs(sheetNames);
       const allowEmpty = Boolean(options?.allowEmptyOverrides);
+      const changed = options?.changedTabs;
+      const shouldParse = (tabName: string): boolean => {
+        if (!changed) return true;
+        return Boolean(tabName && changed.has(tabName));
+      };
 
       const resolveTab = (preferredName: string | undefined, detectedName: string): string => {
         if (allowEmpty && preferredName === '') return '';
@@ -342,6 +351,21 @@ export default function App() {
         detected.tongiIssueReportTab
       );
 
+      const issueChanged = shouldParse(issueTab);
+      const itemChanged = shouldParse(itemTab);
+      const openJcChanged = shouldParse(openJobCardTab);
+      const aceChanged = shouldParse(aceMappingTab);
+      const stockChanged = shouldParse(currentStockTab);
+      const fleetChanged = shouldParse(fleetCustomerTab);
+      const revenueChanged = shouldParse(revenueReportTab);
+      const grvChanged = shouldParse(grvReceiptTab);
+      const altChanged = shouldParse(alternativeCodeTab) || stockChanged || issueChanged;
+      const panchEstimateChanged = stockChanged || issueChanged;
+      const tongiStockChanged = shouldParse(tongiStockTab);
+      const tongiEstimateChanged = tongiStockChanged || issueChanged;
+      const tongiOpenJcChanged = shouldParse(tongiOpenJobCardTab);
+      const tongiIssueChanged = shouldParse(tongiIssueReportTab);
+
       const issueRows = issueTab ? payload.tabs[issueTab] ?? [] : [];
       const itemRows = itemTab ? payload.tabs[itemTab] ?? [] : [];
       const openJobCardRows = openJobCardTab ? payload.tabs[openJobCardTab] ?? null : null;
@@ -359,78 +383,126 @@ export default function App() {
         ? payload.tabs[tongiIssueReportTab] ?? null
         : null;
 
-      const nextParsedIssues = issueTab ? parseIssueReportTab(issueRows, issueTab) : null;
-      const nextParsedItems = itemTab ? parseItemListTab(itemRows, itemTab) : null;
+      const nextParsedIssues =
+        issueChanged && issueTab ? parseIssueReportTab(issueRows, issueTab) : undefined;
+      const nextParsedItems =
+        itemChanged && itemTab ? parseItemListTab(itemRows, itemTab) : undefined;
       const nextParsedOpenJobCards =
-        openJobCardRows && openJobCardTab
-          ? parseOpenJobCardTab(openJobCardRows, openJobCardTab)
-          : null;
+        openJcChanged
+          ? openJobCardRows && openJobCardTab
+            ? parseOpenJobCardTab(openJobCardRows, openJobCardTab)
+            : null
+          : undefined;
       const nextParsedAceMapping =
-        aceMappingRows && aceMappingTab
-          ? parseAceMappingTab(aceMappingRows, aceMappingTab)
-          : null;
+        aceChanged
+          ? aceMappingRows && aceMappingTab
+            ? parseAceMappingTab(aceMappingRows, aceMappingTab)
+            : null
+          : undefined;
       const nextParsedCurrentStock =
-        currentStockRows && currentStockTab
-          ? parseCurrentStockTab(currentStockRows, currentStockTab)
-          : null;
+        stockChanged
+          ? currentStockRows && currentStockTab
+            ? parseCurrentStockTab(currentStockRows, currentStockTab)
+            : null
+          : undefined;
       const nextParsedFleet =
-        fleetRows && fleetCustomerTab
-          ? parseFleetCustomerTab(fleetRows, fleetCustomerTab)
-          : null;
+        fleetChanged
+          ? fleetRows && fleetCustomerTab
+            ? parseFleetCustomerTab(fleetRows, fleetCustomerTab)
+            : null
+          : undefined;
       const nextParsedRevenue =
-        revenueRows && revenueReportTab
-          ? parseRevenueReportTab(revenueRows, revenueReportTab)
-          : null;
+        revenueChanged
+          ? revenueRows && revenueReportTab
+            ? parseRevenueReportTab(revenueRows, revenueReportTab)
+            : null
+          : undefined;
       const nextParsedGrv =
-        grvRows && grvReceiptTab
-          ? parseGrvReceiptTab(grvRows, grvReceiptTab)
-          : null;
-      const nextParsedAltCode =
-        altCodeRows && alternativeCodeTab
-          ? parseAlternativeCodeTab(
-              altCodeRows,
-              alternativeCodeTab,
-              nextParsedCurrentStock,
-              nextParsedIssues
-            )
-          : null;
-      const nextParsedPanchagarhEstimateStock =
-        currentStockRows && currentStockTab
-          ? parseBranchStockForEstimate(currentStockRows, currentStockTab, nextParsedIssues)
-          : null;
-      const nextParsedTongiEstimateStock =
-        tongiStockRows && tongiStockTab
-          ? parseBranchStockForEstimate(tongiStockRows, tongiStockTab, nextParsedIssues)
-          : null;
-      const nextParsedTongiCurrentStock =
-        tongiStockRows && tongiStockTab
-          ? parseCurrentStockTab(tongiStockRows, tongiStockTab)
-          : null;
-      const nextParsedTongiIssues =
-        tongiIssueRows && tongiIssueReportTab
-          ? parseIssueReportTab(tongiIssueRows, tongiIssueReportTab)
-          : null;
-      const nextParsedTongiOpenJobCards =
-        tongiOpenJobCardRows && tongiOpenJobCardTab
-          ? parseOpenJobCardTab(tongiOpenJobCardRows, tongiOpenJobCardTab)
-          : null;
+        grvChanged
+          ? grvRows && grvReceiptTab
+            ? parseGrvReceiptTab(grvRows, grvReceiptTab)
+            : null
+          : undefined;
+
+      const effectiveIssues = nextParsedIssues !== undefined ? nextParsedIssues : null;
+      const effectiveStock = nextParsedCurrentStock !== undefined ? nextParsedCurrentStock : null;
 
       setMetadata(payload.metadata);
-      setParsedIssues(nextParsedIssues);
-      setParsedItems(nextParsedItems);
-      setParsedOpenJobCards(nextParsedOpenJobCards);
-      setParsedAceMapping(nextParsedAceMapping);
-      setParsedCurrentStock(nextParsedCurrentStock);
-      setParsedFleet(nextParsedFleet);
-      setParsedRevenue(nextParsedRevenue);
-      setParsedGrv(nextParsedGrv);
-      setParsedAlternativeCode(nextParsedAltCode);
-      setParsedPanchagarhEstimateStock(nextParsedPanchagarhEstimateStock);
-      setParsedTongiEstimateStock(nextParsedTongiEstimateStock);
-      setParsedTongiCurrentStock(nextParsedTongiCurrentStock);
-      setParsedTongiIssues(nextParsedTongiIssues);
-      setParsedTongiOpenJobCards(nextParsedTongiOpenJobCards);
-      setModelGroups(extractModelGroupMappings(nextParsedAceMapping));
+      if (nextParsedIssues !== undefined) setParsedIssues(nextParsedIssues);
+      else if (!issueTab) setParsedIssues(null);
+      if (nextParsedItems !== undefined) setParsedItems(nextParsedItems);
+      else if (!itemTab) setParsedItems(null);
+      if (nextParsedOpenJobCards !== undefined) setParsedOpenJobCards(nextParsedOpenJobCards);
+      if (nextParsedAceMapping !== undefined) {
+        setParsedAceMapping(nextParsedAceMapping);
+        setModelGroups(extractModelGroupMappings(nextParsedAceMapping));
+      }
+      if (nextParsedCurrentStock !== undefined) setParsedCurrentStock(nextParsedCurrentStock);
+      if (nextParsedFleet !== undefined) setParsedFleet(nextParsedFleet);
+      if (nextParsedRevenue !== undefined) setParsedRevenue(nextParsedRevenue);
+      if (nextParsedGrv !== undefined) setParsedGrv(nextParsedGrv);
+
+      if (altChanged) {
+        const nextParsedAltCode =
+          altCodeRows && alternativeCodeTab
+            ? parseAlternativeCodeTab(
+                altCodeRows,
+                alternativeCodeTab,
+                effectiveStock ?? (currentStockRows && currentStockTab ? parseCurrentStockTab(currentStockRows, currentStockTab) : null),
+                effectiveIssues ?? (issueTab ? parseIssueReportTab(issueRows, issueTab) : null)
+              )
+            : null;
+        setParsedAlternativeCode(nextParsedAltCode);
+      }
+
+      if (panchEstimateChanged) {
+        const nextParsedPanchagarhEstimateStock =
+          currentStockRows && currentStockTab
+            ? parseBranchStockForEstimate(
+                currentStockRows,
+                currentStockTab,
+                effectiveIssues ?? (issueTab ? parseIssueReportTab(issueRows, issueTab) : null)
+              )
+            : null;
+        setParsedPanchagarhEstimateStock(nextParsedPanchagarhEstimateStock);
+      }
+
+      if (tongiEstimateChanged) {
+        const nextParsedTongiEstimateStock =
+          tongiStockRows && tongiStockTab
+            ? parseBranchStockForEstimate(
+                tongiStockRows,
+                tongiStockTab,
+                effectiveIssues ?? (issueTab ? parseIssueReportTab(issueRows, issueTab) : null)
+              )
+            : null;
+        setParsedTongiEstimateStock(nextParsedTongiEstimateStock);
+      }
+
+      if (tongiStockChanged) {
+        const nextParsedTongiCurrentStock =
+          tongiStockRows && tongiStockTab
+            ? parseCurrentStockTab(tongiStockRows, tongiStockTab)
+            : null;
+        setParsedTongiCurrentStock(nextParsedTongiCurrentStock);
+      }
+
+      if (tongiIssueChanged) {
+        const nextParsedTongiIssues =
+          tongiIssueRows && tongiIssueReportTab
+            ? parseIssueReportTab(tongiIssueRows, tongiIssueReportTab)
+            : null;
+        setParsedTongiIssues(nextParsedTongiIssues);
+      }
+
+      if (tongiOpenJcChanged) {
+        const nextParsedTongiOpenJobCards =
+          tongiOpenJobCardRows && tongiOpenJobCardTab
+            ? parseOpenJobCardTab(tongiOpenJobCardRows, tongiOpenJobCardTab)
+            : null;
+        setParsedTongiOpenJobCards(nextParsedTongiOpenJobCards);
+      }
+
       setLastSyncedAt(payload.fetchedAt ? new Date(payload.fetchedAt) : new Date());
 
       setSettings((prev) => ({
@@ -472,29 +544,82 @@ export default function App() {
       }
 
       try {
-        const payload = await fetchAllFromAppsScript(apiUrl);
+        const incoming = await fetchAllFromAppsScript(apiUrl);
         lastSilentFetchAtRef.current = Date.now();
-        if (payload.version) {
-          knownVersionRef.current = payload.version;
+        if (incoming.version) {
+          knownVersionRef.current = incoming.version;
           supportsVersionRef.current = true;
         }
-        const nextSig = computePayloadSignature(payload.tabs);
-        const isUnchanged = Boolean(options?.silent && lastSignatureRef.current === nextSig);
+
+        const existingPayload =
+          rawPayloadRef.current && rawPayloadRef.current.apiUrl === apiUrl
+            ? rawPayloadRef.current
+            : null;
+        const { mergedTabs, nextSignatures, changedTabNames } = mergeChangedTabs(
+          existingPayload?.tabs ?? null,
+          existingPayload ? tabSignaturesRef.current : null,
+          incoming.tabs
+        );
+
+        const nextSig = computePayloadSignature(mergedTabs);
+        const hasAnyTabChange = !existingPayload || changedTabNames.size > 0;
+        const isUnchanged = Boolean(
+          existingPayload && !hasAnyTabChange && lastSignatureRef.current === nextSig
+        );
+
+        const mergedPayload: DirectSheetPayload = {
+          metadata: incoming.metadata,
+          tabs: mergedTabs,
+          fetchedAt: incoming.fetchedAt,
+          apiUrl: incoming.apiUrl,
+          version: incoming.version ?? existingPayload?.version,
+        };
 
         if (!isUnchanged) {
           lastSignatureRef.current = nextSig;
-          setRawPayload(payload);
-          parsePayloadIntoState(payload, preferredTabs);
-          void saveCachedSheetPayload(payload);
-        } else {
-          setLastSyncedAt(new Date(payload.fetchedAt));
+          tabSignaturesRef.current = nextSignatures;
+          rawPayloadRef.current = mergedPayload;
+          setRawPayload(mergedPayload);
+          parsePayloadIntoState(
+            mergedPayload,
+            preferredTabs,
+            existingPayload ? { changedTabs: changedTabNames } : undefined
+          );
+          void saveCachedSheetPayload(mergedPayload);
+        } else if (existingPayload) {
+          // Keep cached tabs intact, just refresh sync metadata & version in cache
+          const updatedCached: DirectSheetPayload = {
+            ...existingPayload,
+            version: mergedPayload.version,
+            fetchedAt: mergedPayload.fetchedAt,
+          };
+          rawPayloadRef.current = updatedCached;
+          setLastSyncedAt(new Date(incoming.fetchedAt));
+          if (incoming.version && incoming.version !== existingPayload.version) {
+            void saveCachedSheetPayload(updatedCached);
+          }
         }
 
         if (options?.showSuccessNotice) {
-          setSyncNotice({
-            type: 'ok',
-            text: `Live data loaded from Google Sheets (${payload.metadata.sheetNames.length} tabs).`,
-          });
+          if (existingPayload && changedTabNames.size === 0) {
+            setSyncNotice({
+              type: 'ok',
+              text: 'All cached tabs are already up to date.',
+            });
+          } else if (existingPayload && changedTabNames.size > 0) {
+            const list = Array.from(changedTabNames).slice(0, 3).join(', ');
+            const extra =
+              changedTabNames.size > 3 ? ` +${changedTabNames.size - 3} more` : '';
+            setSyncNotice({
+              type: 'ok',
+              text: `Updated ${changedTabNames.size} changed tab${changedTabNames.size === 1 ? '' : 's'}: ${list}${extra}.`,
+            });
+          } else {
+            setSyncNotice({
+              type: 'ok',
+              text: `Live data loaded from Google Sheets (${mergedPayload.metadata.sheetNames.length} tabs).`,
+            });
+          }
         }
         return true;
       } catch (err) {
@@ -544,8 +669,8 @@ export default function App() {
     };
   }, [isAccessUnlocked]);
 
-  // Boot: on every fresh load / force reload / browser open, fetch live data from Google Sheets
-  // first (replacing stale cached data). Fall back to IndexedDB cache only if the fetch fails offline.
+  // Boot: hydrate IndexedDB cache immediately so force reloads and offline opens are instant
+  // and smooth, then check the live sheet version and merge ONLY changed tabs without wiping cache.
   useEffect(() => {
     if (!isAccessUnlocked) return;
 
@@ -554,35 +679,58 @@ export default function App() {
       const targetUrl = settingsRef.current.appsScriptUrl;
       const currentSettings = settingsRef.current;
 
-      if (targetUrl) {
-        knownVersionRef.current = null;
-        lastSignatureRef.current = null;
-        const ok = await loadFromAppsScript(targetUrl, currentSettings);
-        if (!active) return;
-
-        if (!ok) {
-          const cached = await loadCachedSheetPayload();
-          if (!active) return;
-          if (cached && cached.apiUrl === targetUrl) {
-            lastSignatureRef.current = computePayloadSignature(cached.tabs);
-            knownVersionRef.current = cached.version ?? null;
-            setRawPayload(cached);
-            parsePayloadIntoState(cached, currentSettings);
-            setSheetError(null);
-          }
-        }
-        setIsInitializing(false);
-        return;
-      }
-
+      // 1) Instant local cache hydration (smooth offline startup + fast force reload)
       const cached = await loadCachedSheetPayload();
       if (!active) return;
-      if (cached) {
+
+      const hasMatchingCache = Boolean(cached && (!targetUrl || cached.apiUrl === targetUrl));
+      if (hasMatchingCache && cached) {
+        rawPayloadRef.current = cached;
+        tabSignaturesRef.current = computeTabSignaturesMap(cached.tabs);
         lastSignatureRef.current = computePayloadSignature(cached.tabs);
         knownVersionRef.current = cached.version ?? null;
         setRawPayload(cached);
         parsePayloadIntoState(cached, currentSettings);
+        setIsInitializing(false);
       }
+
+      if (!targetUrl) {
+        setIsInitializing(false);
+        return;
+      }
+
+      // 2) If offline, stay happily on cached data
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setIsInitializing(false);
+        return;
+      }
+
+      // 3) If we have cache, check lightweight version first to skip redundant full download
+      if (hasMatchingCache && cached) {
+        try {
+          const check = await fetchSheetVersion(targetUrl);
+          if (!active) return;
+          if (check.supported && check.version) {
+            supportsVersionRef.current = true;
+            if (check.version === knownVersionRef.current) {
+              lastSilentFetchAtRef.current = Date.now();
+              return;
+            }
+          } else {
+            supportsVersionRef.current = false;
+          }
+        } catch {
+          // Keep cached data seamlessly when network/API is briefly unreachable
+          return;
+        }
+        // Incrementally merge only changed tabs silently in the background
+        await loadFromAppsScript(targetUrl, settingsRef.current, { silent: true });
+        return;
+      }
+
+      // 4) Cold start (no cache yet): load full sheet once and store in IndexedDB
+      await loadFromAppsScript(targetUrl, currentSettings);
+      if (!active) return;
       setIsInitializing(false);
     };
     void boot();
@@ -726,6 +874,8 @@ export default function App() {
     setSyncNotice(null);
     knownVersionRef.current = null;
     lastSignatureRef.current = null;
+    tabSignaturesRef.current = null;
+    rawPayloadRef.current = null;
     supportsVersionRef.current = null;
     lastSilentFetchAtRef.current = 0;
     void clearCachedSheetPayload();

@@ -348,6 +348,64 @@ export async function fetchSheetVersion(
   return { supported: false, version: null };
 }
 
+export function computeTabSignature(rows: string[][]): string {
+  let h = 0x811c9dc5;
+  h ^= rows.length;
+  h = Math.imul(h, 0x01000193);
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r];
+    h ^= row.length;
+    h = Math.imul(h, 0x01000193);
+    for (let c = 0; c < row.length; c++) {
+      const cell = row[c] ?? '';
+      for (let k = 0; k < cell.length; k++) {
+        h ^= cell.charCodeAt(k);
+        h = Math.imul(h, 0x01000193);
+      }
+      h ^= 124; // '|'
+      h = Math.imul(h, 0x01000193);
+    }
+    h ^= 10; // '\n'
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16);
+}
+
+export function computeTabSignaturesMap(tabs: Record<string, string[][]>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [name, rows] of Object.entries(tabs)) {
+    out[name] = computeTabSignature(rows ?? []);
+  }
+  return out;
+}
+
+export function mergeChangedTabs(
+  prevTabs: Record<string, string[][]> | null,
+  prevSignatures: Record<string, string> | null,
+  incomingTabs: Record<string, string[][]>
+): {
+  mergedTabs: Record<string, string[][]>;
+  nextSignatures: Record<string, string>;
+  changedTabNames: Set<string>;
+} {
+  const mergedTabs: Record<string, string[][]> = prevTabs ? { ...prevTabs } : {};
+  const nextSignatures: Record<string, string> = prevSignatures ? { ...prevSignatures } : {};
+  const changedTabNames = new Set<string>();
+
+  for (const [name, rows] of Object.entries(incomingTabs)) {
+    const nextSig = computeTabSignature(rows ?? []);
+    if (prevTabs && prevSignatures && prevTabs[name] && prevSignatures[name] === nextSig) {
+      // Unchanged tab: keep cached reference as-is
+      continue;
+    }
+    mergedTabs[name] = rows;
+    nextSignatures[name] = nextSig;
+    changedTabNames.add(name);
+  }
+
+  return { mergedTabs, nextSignatures, changedTabNames };
+}
+
 export function computePayloadSignature(tabs: Record<string, string[][]>): string {
   // Fast FNV-1a 32-bit hash over tab names and all cell values so unchanged polls skip re-renders
   let h = 0x811c9dc5;
@@ -358,25 +416,13 @@ export function computePayloadSignature(tabs: Record<string, string[][]>): strin
       h ^= name.charCodeAt(i);
       h = Math.imul(h, 0x01000193);
     }
-    const rows = tabs[name] ?? [];
-    h ^= rows.length;
-    h = Math.imul(h, 0x01000193);
-    for (let r = 0; r < rows.length; r++) {
-      const row = rows[r];
-      h ^= row.length;
-      h = Math.imul(h, 0x01000193);
-      for (let c = 0; c < row.length; c++) {
-        const cell = row[c] ?? '';
-        for (let k = 0; k < cell.length; k++) {
-          h ^= cell.charCodeAt(k);
-          h = Math.imul(h, 0x01000193);
-        }
-        h ^= 124; // '|'
-        h = Math.imul(h, 0x01000193);
-      }
-      h ^= 10; // '\n'
+    const tabSig = computeTabSignature(tabs[name] ?? []);
+    for (let k = 0; k < tabSig.length; k++) {
+      h ^= tabSig.charCodeAt(k);
       h = Math.imul(h, 0x01000193);
     }
+    h ^= 10;
+    h = Math.imul(h, 0x01000193);
   }
   return (h >>> 0).toString(16);
 }

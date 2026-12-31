@@ -515,10 +515,10 @@ export function SpeedometerBootLoader({
         }}
       />
 
-      {/* Mobile Top TATA Truck (nose & headlight beam pointed straight DOWN toward speedometer center) */}
+      {/* Mobile Top TATA Truck — bird's-eye top view driving DOWN toward speedometer center */}
       <div
         aria-hidden="true"
-        className="flex md:hidden items-center justify-center absolute left-1/2 bottom-[calc(50%+130px)] sm:bottom-[calc(50%+162px)] w-[166px] h-[166px] sm:w-[196px] sm:h-[196px] pointer-events-none"
+        className="flex md:hidden items-end justify-center absolute left-1/2 bottom-[calc(50%+126px)] sm:bottom-[calc(50%+160px)] w-[104px] sm:w-[122px] pointer-events-none"
         style={{
           transform: `translate3d(-50%, ${topTruckY.toFixed(1)}px, 0) scale(${truckScale.toFixed(3)})`,
           opacity: truckOpacity,
@@ -529,13 +529,14 @@ export function SpeedometerBootLoader({
               : undefined,
         }}
       >
-        <div
-          className="w-[166px] sm:w-[196px] shrink-0"
-          style={{ transform: 'rotate(90deg)' }}
-        >
-          <TataTruckGraphic model={firstTruck} progress={clamped} highBeam={isPeak} className="w-full" />
-        </div>
-        <div className="absolute left-[calc(50%+40px)] sm:left-[calc(50%+48px)] top-1/2 -translate-y-1/2 flex flex-col items-start whitespace-nowrap font-mono leading-tight">
+        <TataTruckGraphic
+          model={firstTruck}
+          progress={clamped}
+          view="top"
+          highBeam={isPeak}
+          className="w-full"
+        />
+        <div className="absolute left-[calc(100%+4px)] sm:left-[calc(100%+8px)] bottom-[34%] flex flex-col items-start whitespace-nowrap font-mono leading-tight">
           <span className="text-[9px] tracking-[0.2em] text-slate-400">TATA</span>
           <span className={`text-[11px] font-semibold tracking-[0.12em] ${firstMeta.accentClass}`}>
             {firstMeta.name}
@@ -543,10 +544,10 @@ export function SpeedometerBootLoader({
         </div>
       </div>
 
-      {/* Mobile Bottom TATA Truck (nose & headlight beam pointed straight UP toward speedometer center) */}
+      {/* Mobile Bottom TATA Truck — bird's-eye top view driving UP toward speedometer center */}
       <div
         aria-hidden="true"
-        className="flex md:hidden items-center justify-center absolute left-1/2 top-[calc(50%+144px)] sm:top-[calc(50%+174px)] w-[166px] h-[166px] sm:w-[196px] sm:h-[196px] pointer-events-none"
+        className="flex md:hidden items-start justify-center absolute left-1/2 top-[calc(50%+144px)] sm:top-[calc(50%+176px)] w-[104px] sm:w-[122px] pointer-events-none"
         style={{
           transform: `translate3d(-50%, ${bottomTruckY.toFixed(1)}px, 0) scale(${truckScale.toFixed(3)})`,
           opacity: truckOpacity,
@@ -557,13 +558,15 @@ export function SpeedometerBootLoader({
               : undefined,
         }}
       >
-        <div
-          className="w-[166px] sm:w-[196px] shrink-0"
-          style={{ transform: 'rotate(-90deg)' }}
-        >
-          <TataTruckGraphic model={secondTruck} progress={clamped} highBeam={isPeak} className="w-full" />
-        </div>
-        <div className="absolute right-[calc(50%+40px)] sm:right-[calc(50%+48px)] top-1/2 -translate-y-1/2 flex flex-col items-end whitespace-nowrap font-mono leading-tight">
+        <TataTruckGraphic
+          model={secondTruck}
+          progress={clamped}
+          view="top"
+          facingUp
+          highBeam={isPeak}
+          className="w-full"
+        />
+        <div className="absolute right-[calc(100%+4px)] sm:right-[calc(100%+8px)] top-[34%] flex flex-col items-end whitespace-nowrap font-mono leading-tight">
           <span className="text-[9px] tracking-[0.2em] text-slate-400">TATA</span>
           <span className={`text-[11px] font-semibold tracking-[0.12em] ${secondMeta.accentClass}`}>
             {secondMeta.name}

@@ -45,6 +45,16 @@ interface SalesGoodwillViewProps {
 }
 
 const BRANCH_STORAGE_KEY = 'nitol_goodwill_branch_name_v1';
+const ROWS_PER_PRINT_PAGE = 22;
+
+function chunkArray<T>(items: T[], size: number): T[][] {
+  if (items.length === 0) return [[]];
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
 
 function getDefaultPreviousMonth(): string {
   const now = new Date();
@@ -571,12 +581,82 @@ export function SalesGoodwillView({
         </div>
       )}
 
-      {/* Official Printable Sheets (1 or all 3) */}
+      {/* Official Printable Sheets (1 or all 6) */}
       {visibleGroups.map((group, sheetIdx) => {
         const displayRows = group.rows;
         const rowSpanCount = Math.max(displayRows.length, 1);
+        const printChunks = chunkArray(displayRows, ROWS_PER_PRINT_PAGE);
         const isSkippedForPrint = printingGroup !== null && printingGroup !== group.def.key;
         const shouldBreakBefore = printingGroup === null && sheetIdx > 0;
+
+        const renderHeaderBlock = (extraClass = '') => (
+          <div className={`goodwill-print-header px-4 sm:px-6 pt-6 pb-4 text-center ${extraClass}`}>
+            <h3 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 print:text-black">
+              NITOL MOTORS LTD. (SERVICE DIVISION)
+            </h3>
+            <p className="text-sm font-bold text-slate-900 mt-0.5 print:text-black">
+              BRANCH NAME- {displayBranch}
+            </p>
+            <p className="goodwill-header-gap text-xs sm:text-sm font-bold text-slate-900 mt-3 print:text-black">
+              {group.def.reportTitle}
+            </p>
+            <p className="goodwill-header-gap text-xs sm:text-sm font-bold text-slate-800 mt-3 print:text-black">
+              FOR THE PERIOD OF {periodLabel}
+            </p>
+          </div>
+        );
+
+        const renderColGroup = () => (
+          <colgroup>
+            <col className="gw-col-sl" />
+            <col className="gw-col-branch" />
+            <col className="gw-col-job" />
+            <col className="gw-col-customer" />
+            <col className="gw-col-model" />
+            <col className="gw-col-reg" />
+            <col className="gw-col-parts" />
+            <col className="gw-col-labor" />
+            <col className="gw-col-total" />
+            <col className="gw-col-paid" />
+            <col className="gw-col-claim" />
+            <col className="gw-col-date" />
+          </colgroup>
+        );
+
+        const renderTableHead = () => (
+          <thead className="bg-slate-50 text-slate-900">
+            <tr>
+              <th className="px-2 py-2.5 font-bold text-center w-10">Sl</th>
+              <th className="px-2 py-2.5 font-bold text-center w-24 leading-tight">
+                Branch Name
+              </th>
+              <th className="px-2 py-2.5 font-bold text-center w-16 leading-tight">
+                Job No
+              </th>
+              <th className="px-2.5 py-2.5 font-bold text-center min-w-[190px]">
+                Customer Name
+              </th>
+              <th className="px-2.5 py-2.5 font-bold text-center min-w-[160px]">Model</th>
+              <th className="px-2.5 py-2.5 font-bold text-center min-w-[155px] leading-tight">
+                Vehicle Reg./Chassis no.
+              </th>
+              <th className="px-2 py-2.5 font-bold text-center w-24 leading-tight">
+                S/Parts &amp; Oil
+              </th>
+              <th className="px-2 py-2.5 font-bold text-center w-20">Labor</th>
+              <th className="px-2 py-2.5 font-bold text-center w-24 leading-tight">
+                Total Bill Amount
+              </th>
+              <th className="px-2 py-2.5 font-bold text-center w-28 leading-tight">
+                Customer Paid/Warranty Claim
+              </th>
+              <th className="px-2 py-2.5 font-bold text-center w-24 leading-tight">
+                Claim Amount
+              </th>
+              <th className="px-2 py-2.5 font-bold text-center w-24">Date</th>
+            </tr>
+          </thead>
+        );
 
         return (
           <section
@@ -620,194 +700,241 @@ export function SalesGoodwillView({
               </div>
             </div>
 
-            {/* Official 4-line Centered Header matching screenshots */}
-            <div className="goodwill-print-header px-4 sm:px-6 pt-6 pb-4 text-center">
-              <h3 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 print:text-black">
-                NITOL MOTORS LTD. (SERVICE DIVISION)
-              </h3>
-              <p className="text-sm font-bold text-slate-900 mt-0.5 print:text-black">
-                BRANCH NAME- {displayBranch}
-              </p>
-              <p className="text-xs sm:text-sm font-bold text-slate-900 mt-0.5 print:text-black">
-                {group.def.reportTitle}
-              </p>
-              <p className="text-xs sm:text-sm font-bold text-slate-800 mt-0.5 print:text-black">
-                FOR THE PERIOD OF {periodLabel}
-              </p>
+            {/* Screen-only continuous view for easy scrolling & editing */}
+            <div className="print:hidden">
+              {renderHeaderBlock()}
+
+              <div className="goodwill-table-scroll px-4 sm:px-6 pb-6 overflow-x-auto">
+                <table className="goodwill-print-table min-w-[1040px] text-xs text-slate-900">
+                  {renderColGroup()}
+                  {renderTableHead()}
+
+                  <tbody>
+                    {displayRows.length === 0 ? (
+                      <tr>
+                        <td className="px-2 py-3 text-center font-mono tabular-nums text-slate-400">
+                          1
+                        </td>
+                        <td className="px-2 py-3 text-center font-medium text-slate-900 align-middle">
+                          {displayBranch}
+                        </td>
+                        <td
+                          colSpan={10}
+                          className="px-3 py-3 text-center text-slate-400 italic"
+                        >
+                          No credit (C_) goodwill bills in this group for {periodLabel}
+                        </td>
+                      </tr>
+                    ) : (
+                      displayRows.map((row, idx) => {
+                        const rawAdj = adjustments[row.jobNo] ?? '';
+                        return (
+                          <tr
+                            key={`${group.def.key}-${row.jobNo}-${idx}`}
+                            className="hover:bg-slate-50/70 transition-colors"
+                          >
+                            <td className="px-2 py-2 text-center font-mono tabular-nums gw-num-cell">
+                              {idx + 1}
+                            </td>
+                            {idx === 0 && (
+                              <td
+                                rowSpan={rowSpanCount}
+                                className="px-2 py-2 text-center font-medium align-middle bg-white"
+                              >
+                                {displayBranch}
+                              </td>
+                            )}
+                            <td className="px-2 py-2 text-center font-mono tabular-nums font-medium gw-num-cell">
+                              {row.jobNo}
+                            </td>
+                            <td className="px-2.5 py-2 text-left leading-snug">
+                              {row.customerName || (
+                                <span className="text-amber-700 italic">Not in Open JC</span>
+                              )}
+                            </td>
+                            <td className="px-2.5 py-2 text-left leading-snug">
+                              {row.model || '—'}
+                            </td>
+                            <td className="px-2.5 py-2 text-left font-mono text-[11px] leading-snug gw-reg-cell">
+                              {row.vehRegNo || '—'}
+                            </td>
+                            <td className="px-2 py-2 text-right font-mono tabular-nums gw-num-cell">
+                              {row.partsAmount > 0 ? formatGoodwillAmount(row.partsAmount) : '-'}
+                            </td>
+                            <td className="px-2 py-2 text-right font-mono tabular-nums gw-num-cell">
+                              {row.laborAmount > 0 ? formatGoodwillAmount(row.laborAmount) : '-'}
+                            </td>
+                            <td className="px-2 py-2 text-right font-mono tabular-nums font-medium gw-num-cell">
+                              {formatGoodwillAmount(row.totalBillAmount)}
+                            </td>
+                            <td className="px-1.5 py-1.5 text-right font-mono tabular-nums gw-num-cell">
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                aria-label={`Customer Paid or Warranty Claim for Job No ${row.jobNo}`}
+                                value={rawAdj}
+                                onChange={(e) => handleAdjustmentChange(row.jobNo, e.target.value)}
+                                placeholder=""
+                                className="w-full px-1.5 py-1 text-xs text-right font-mono tabular-nums border border-transparent hover:border-slate-300 focus:border-[#1e40af] focus:outline-none rounded bg-transparent"
+                              />
+                            </td>
+                            <td className="px-2 py-2 text-right font-mono tabular-nums font-medium gw-num-cell">
+                              {formatGoodwillAmount(row.claimAmount)}
+                            </td>
+                            <td className="px-2 py-2 text-center font-mono tabular-nums whitespace-nowrap gw-date-cell">
+                              {row.dateDisplay || '—'}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+
+                    {/* Grand Total Row */}
+                    <tr className="bg-slate-50/70 font-bold">
+                      <td colSpan={6} className="px-3 py-2.5 text-right">
+                        Grand Total
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums gw-num-cell">
+                        {formatGoodwillAmount(group.totalParts)}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums gw-num-cell">
+                        {formatGoodwillAmount(group.totalLabor)}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums gw-num-cell">
+                        {formatGoodwillAmount(group.totalBill)}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums gw-num-cell">
+                        {formatGoodwillAmount(group.totalCustomerPaid)}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums gw-num-cell">
+                        {formatGoodwillAmount(group.totalClaim)}
+                      </td>
+                      <td className="px-2 py-2.5" />
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
             </div>
 
-            {/* Official 12-column Goodwill Table */}
-            <div className="goodwill-table-scroll px-4 sm:px-6 pb-6 overflow-x-auto">
-              <table className="goodwill-print-table min-w-[1040px] text-xs text-slate-900">
-                <colgroup>
-                  <col className="gw-col-sl" />
-                  <col className="gw-col-branch" />
-                  <col className="gw-col-job" />
-                  <col className="gw-col-customer" />
-                  <col className="gw-col-model" />
-                  <col className="gw-col-reg" />
-                  <col className="gw-col-parts" />
-                  <col className="gw-col-labor" />
-                  <col className="gw-col-total" />
-                  <col className="gw-col-paid" />
-                  <col className="gw-col-claim" />
-                  <col className="gw-col-date" />
-                </colgroup>
-                <thead className="bg-slate-50 text-slate-900">
-                  <tr>
-                    <th className="px-2 py-2.5 font-bold text-center w-10">Sl</th>
-                    <th className="px-2 py-2.5 font-bold text-center w-24 leading-tight">
-                      Branch Name
-                    </th>
-                    <th className="px-2 py-2.5 font-bold text-center w-16 leading-tight">
-                      Job No
-                    </th>
-                    <th className="px-2.5 py-2.5 font-bold text-center min-w-[190px]">
-                      Customer Name
-                    </th>
-                    <th className="px-2.5 py-2.5 font-bold text-center min-w-[160px]">Model</th>
-                    <th className="px-2.5 py-2.5 font-bold text-center min-w-[155px] leading-tight">
-                      Vehicle Reg./Chassis no.
-                    </th>
-                    <th className="px-2 py-2.5 font-bold text-center w-24 leading-tight">
-                      S/Parts &amp; Oil
-                    </th>
-                    <th className="px-2 py-2.5 font-bold text-center w-20">Labor</th>
-                    <th className="px-2 py-2.5 font-bold text-center w-24 leading-tight">
-                      Total Bill Amount
-                    </th>
-                    <th className="px-2 py-2.5 font-bold text-center w-28 leading-tight">
-                      Customer Paid/Warranty Claim
-                    </th>
-                    <th className="px-2 py-2.5 font-bold text-center w-24 leading-tight">
-                      Claim Amount
-                    </th>
-                    <th className="px-2 py-2.5 font-bold text-center w-24">Date</th>
-                  </tr>
-                </thead>
+            {/* Print-only paginated view: repeats exact title block & centered Branch Name on every page */}
+            <div className="hidden print:block">
+              {printChunks.map((chunk, chunkIdx) => {
+                const startSl = chunkIdx * ROWS_PER_PRINT_PAGE;
+                const isLastChunk = chunkIdx === printChunks.length - 1;
+                const chunkRowSpan = Math.max(chunk.length, 1);
 
-                <tbody>
-                  {displayRows.length === 0 ? (
-                    <tr>
-                      <td className="px-2 py-3 text-center font-mono tabular-nums text-slate-400">
-                        1
-                      </td>
-                      <td className="px-2 py-3 text-center font-medium text-slate-900 align-middle">
-                        {displayBranch}
-                      </td>
-                      <td
-                        colSpan={10}
-                        className="px-3 py-3 text-center text-slate-400 italic print:text-black"
-                      >
-                        No credit (C_) goodwill bills in this group for {periodLabel}
-                      </td>
-                    </tr>
-                  ) : (
-                    displayRows.map((row, idx) => {
-                      const rawAdj = adjustments[row.jobNo] ?? '';
-                      return (
-                        <tr
-                          key={`${group.def.key}-${row.jobNo}-${idx}`}
-                          className="hover:bg-slate-50/70 transition-colors"
-                        >
-                          <td className="px-2 py-2 text-center font-mono tabular-nums gw-num-cell">
-                            {idx + 1}
-                          </td>
-                          {idx === 0 && (
-                            <td
-                              rowSpan={rowSpanCount}
-                              className="px-2 py-2 text-center font-medium align-middle bg-white"
-                            >
-                              {displayBranch}
-                            </td>
+                return (
+                  <div
+                    key={`${group.def.key}-print-page-${chunkIdx}`}
+                    className={`goodwill-print-page ${chunkIdx > 0 ? 'print:break-before-page' : ''}`}
+                  >
+                    {renderHeaderBlock()}
+
+                    <div className="goodwill-table-scroll">
+                      <table className="goodwill-print-table text-xs text-black">
+                        {renderColGroup()}
+                        {renderTableHead()}
+
+                        <tbody>
+                          {chunk.length === 0 ? (
+                            <tr>
+                              <td className="px-2 py-3 text-center font-mono tabular-nums">1</td>
+                              <td className="px-2 py-3 text-center font-medium align-middle">
+                                {displayBranch}
+                              </td>
+                              <td colSpan={10} className="px-3 py-3 text-center italic text-black">
+                                No credit (C_) goodwill bills in this group for {periodLabel}
+                              </td>
+                            </tr>
+                          ) : (
+                            chunk.map((row, rowIdx) => (
+                              <tr key={`${group.def.key}-p${chunkIdx}-${row.jobNo}-${rowIdx}`}>
+                                <td className="px-2 py-2 text-center font-mono tabular-nums gw-num-cell">
+                                  {startSl + rowIdx + 1}
+                                </td>
+                                {rowIdx === 0 && (
+                                  <td
+                                    rowSpan={chunkRowSpan}
+                                    className="px-2 py-2 text-center font-semibold align-middle bg-white"
+                                  >
+                                    {displayBranch}
+                                  </td>
+                                )}
+                                <td className="px-2 py-2 text-center font-mono tabular-nums font-medium gw-num-cell">
+                                  {row.jobNo}
+                                </td>
+                                <td className="px-2.5 py-2 text-left leading-snug">
+                                  {row.customerName || 'Not in Open JC'}
+                                </td>
+                                <td className="px-2.5 py-2 text-left leading-snug">
+                                  {row.model || '—'}
+                                </td>
+                                <td className="px-2.5 py-2 text-left font-mono leading-snug gw-reg-cell">
+                                  {row.vehRegNo || '—'}
+                                </td>
+                                <td className="px-2 py-2 text-right font-mono tabular-nums gw-num-cell">
+                                  {row.partsAmount > 0 ? formatGoodwillAmount(row.partsAmount) : '-'}
+                                </td>
+                                <td className="px-2 py-2 text-right font-mono tabular-nums gw-num-cell">
+                                  {row.laborAmount > 0 ? formatGoodwillAmount(row.laborAmount) : '-'}
+                                </td>
+                                <td className="px-2 py-2 text-right font-mono tabular-nums font-medium gw-num-cell">
+                                  {formatGoodwillAmount(row.totalBillAmount)}
+                                </td>
+                                <td className="px-1.5 py-1.5 text-right font-mono tabular-nums gw-num-cell">
+                                  {row.customerPaid > 0
+                                    ? formatGoodwillAmount(row.customerPaid)
+                                    : ''}
+                                </td>
+                                <td className="px-2 py-2 text-right font-mono tabular-nums font-medium gw-num-cell">
+                                  {formatGoodwillAmount(row.claimAmount)}
+                                </td>
+                                <td className="px-2 py-2 text-center font-mono tabular-nums whitespace-nowrap gw-date-cell">
+                                  {row.dateDisplay || '—'}
+                                </td>
+                              </tr>
+                            ))
                           )}
-                          <td className="px-2 py-2 text-center font-mono tabular-nums font-medium gw-num-cell">
-                            {row.jobNo}
-                          </td>
-                          <td className="px-2.5 py-2 text-left leading-snug">
-                            {row.customerName || (
-                              <span className="text-amber-700 italic print:text-black">
-                                Not in Open JC
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-2.5 py-2 text-left leading-snug">
-                            {row.model || '—'}
-                          </td>
-                          <td className="px-2.5 py-2 text-left font-mono text-[11px] leading-snug gw-reg-cell">
-                            {row.vehRegNo || '—'}
-                          </td>
-                          <td className="px-2 py-2 text-right font-mono tabular-nums gw-num-cell">
-                            {row.partsAmount > 0 ? formatGoodwillAmount(row.partsAmount) : '-'}
-                          </td>
-                          <td className="px-2 py-2 text-right font-mono tabular-nums gw-num-cell">
-                            {row.laborAmount > 0 ? formatGoodwillAmount(row.laborAmount) : '-'}
-                          </td>
-                          <td className="px-2 py-2 text-right font-mono tabular-nums font-medium gw-num-cell">
-                            {formatGoodwillAmount(row.totalBillAmount)}
-                          </td>
-                          <td className="px-1.5 py-1.5 text-right font-mono tabular-nums gw-num-cell">
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              aria-label={`Customer Paid or Warranty Claim for Job No ${row.jobNo}`}
-                              value={rawAdj}
-                              onChange={(e) => handleAdjustmentChange(row.jobNo, e.target.value)}
-                              placeholder=""
-                              className="print:hidden w-full px-1.5 py-1 text-xs text-right font-mono tabular-nums border border-transparent hover:border-slate-300 focus:border-[#1e40af] focus:outline-none rounded bg-transparent"
-                            />
-                            <span className="hidden print:inline font-mono tabular-nums">
-                              {row.customerPaid > 0 ? formatGoodwillAmount(row.customerPaid) : ''}
-                            </span>
-                          </td>
-                          <td className="px-2 py-2 text-right font-mono tabular-nums font-medium gw-num-cell">
-                            {formatGoodwillAmount(row.claimAmount)}
-                          </td>
-                          <td className="px-2 py-2 text-center font-mono tabular-nums whitespace-nowrap gw-date-cell">
-                            {row.dateDisplay || '—'}
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
 
-                  {/* Grand Total Row */}
-                  <tr className="bg-slate-50/70 font-bold">
-                    <td colSpan={6} className="px-3 py-2.5 text-right">
-                      Grand Total
-                    </td>
-                    <td className="px-2 py-2.5 text-right font-mono tabular-nums gw-num-cell">
-                      {formatGoodwillAmount(group.totalParts)}
-                    </td>
-                    <td className="px-2 py-2.5 text-right font-mono tabular-nums gw-num-cell">
-                      {formatGoodwillAmount(group.totalLabor)}
-                    </td>
-                    <td className="px-2 py-2.5 text-right font-mono tabular-nums gw-num-cell">
-                      {formatGoodwillAmount(group.totalBill)}
-                    </td>
-                    <td className="px-2 py-2.5 text-right font-mono tabular-nums gw-num-cell">
-                      {formatGoodwillAmount(group.totalCustomerPaid)}
-                    </td>
-                    <td className="px-2 py-2.5 text-right font-mono tabular-nums gw-num-cell">
-                      {formatGoodwillAmount(group.totalClaim)}
-                    </td>
-                    <td className="px-2 py-2.5" />
-                  </tr>
-                </tbody>
-              </table>
+                          {isLastChunk && (
+                            <tr className="font-bold">
+                              <td colSpan={6} className="px-3 py-2.5 text-right">
+                                Grand Total
+                              </td>
+                              <td className="px-2 py-2.5 text-right font-mono tabular-nums gw-num-cell">
+                                {formatGoodwillAmount(group.totalParts)}
+                              </td>
+                              <td className="px-2 py-2.5 text-right font-mono tabular-nums gw-num-cell">
+                                {formatGoodwillAmount(group.totalLabor)}
+                              </td>
+                              <td className="px-2 py-2.5 text-right font-mono tabular-nums gw-num-cell">
+                                {formatGoodwillAmount(group.totalBill)}
+                              </td>
+                              <td className="px-2 py-2.5 text-right font-mono tabular-nums gw-num-cell">
+                                {formatGoodwillAmount(group.totalCustomerPaid)}
+                              </td>
+                              <td className="px-2 py-2.5 text-right font-mono tabular-nums gw-num-cell">
+                                {formatGoodwillAmount(group.totalClaim)}
+                              </td>
+                              <td className="px-2 py-2.5" />
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
 
-              {/* Print-only signature footer */}
-              <div className="hidden print-only mt-12 pt-4 text-xs text-black">
-                <div className="flex justify-between items-end pt-8">
-                  <div className="border-t border-black pt-1.5 w-44 text-center">Prepared By</div>
-                  <div className="border-t border-black pt-1.5 w-44 text-center">
-                    Workshop Manager
+                    {/* Bottom continuation & page indicator (no signatures) */}
+                    <div className="goodwill-print-page-footer">
+                      <span className="font-medium">
+                        {!isLastChunk ? 'Continued on next page →' : ''}
+                      </span>
+                      <span className="font-mono tabular-nums">
+                        Page {chunkIdx + 1} of {printChunks.length}
+                      </span>
+                    </div>
                   </div>
-                  <div className="border-t border-black pt-1.5 w-44 text-center">
-                    Authorized Signature
-                  </div>
-                </div>
-              </div>
+                );
+              })}
             </div>
           </section>
         );

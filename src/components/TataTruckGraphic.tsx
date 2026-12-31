@@ -6,8 +6,12 @@ interface TataTruckGraphicProps {
   model: TataTruckModel;
   /** Progress percentage 0..100 driving wheel spin and headlight intensity. */
   progress: number;
-  /** Mirror horizontally so the truck faces left instead of right. */
+  /** Rendering perspective: horizontal side profile (desktop) or bird's-eye top view (mobile). */
+  view?: 'side' | 'top';
+  /** Mirror horizontally so the side-view truck faces left instead of right. */
   facingLeft?: boolean;
+  /** Rotate 180deg so the top-view truck drives upward instead of downward. */
+  facingUp?: boolean;
   /** Intensify headlights during peak/ready lock. */
   highBeam?: boolean;
   className?: string;
@@ -85,21 +89,495 @@ function Wheel({
 }
 
 /**
- * Side-profile precision vector illustrations for TATA LPT 3118 and TATA Signa 2518.
- * Designed natively for the dark brushed-slate instrument splash stage with transparent edges,
- * live rotating wheels, and dynamic volumetric headlight beams facing the speedometer.
+ * Precision vector illustrations for TATA LPT 3118 and TATA Signa 2518.
+ * Supports both horizontal side-profile (desktop) and bird's-eye top-down view (mobile),
+ * with blinking volumetric headlight beams directed toward the speedometer.
  */
 export function TataTruckGraphic({
   model,
   progress,
+  view = 'side',
   facingLeft = false,
+  facingUp = false,
   highBeam = false,
   className = '',
 }: TataTruckGraphicProps) {
   const uid = useId().replace(/:/g, '');
   const clamped = Math.max(0, Math.min(100, progress));
   const wheelRotation = clamped * 16;
-  const beamOpacity = highBeam ? 0.92 : 0.28 + (clamped / 100) * 0.52;
+  const beamOpacity = highBeam ? 0.96 : 0.42 + (clamped / 100) * 0.5;
+  const isSecond = view === 'top' ? facingUp : facingLeft;
+  const beamBlinkClass = highBeam
+    ? ''
+    : isSecond
+      ? 'truck-headlight-beam-blink-alt'
+      : 'truck-headlight-beam-blink';
+  const bulbBlinkClass = highBeam
+    ? ''
+    : isSecond
+      ? 'truck-headlight-blink-alt'
+      : 'truck-headlight-blink';
+
+  if (view === 'top') {
+    const isLpt = model === 'lpt3118';
+    const treadOffset = (clamped * 0.6) % 10;
+    const beamCore = isLpt ? '#fef08a' : '#e0f2fe';
+    const beamEdge = isLpt ? '#fbbf24' : '#38bdf8';
+    const bulbHaloOuter = isLpt ? 'rgba(254, 240, 138, 0.36)' : 'rgba(56, 189, 248, 0.4)';
+    const bulbHaloInner = isLpt ? 'rgba(254, 249, 195, 0.78)' : 'rgba(224, 242, 254, 0.85)';
+    const rearAxles = isLpt ? [36, 62, 88] : [48, 76];
+
+    return (
+      <div
+        className={`pointer-events-none select-none ${className}`}
+        style={{ transform: facingUp ? 'rotate(180deg)' : undefined }}
+        aria-hidden="true"
+      >
+        <svg viewBox="0 0 144 268" className="w-full h-auto overflow-visible">
+          <defs>
+            <linearGradient id={`top-cab-${uid}`} x1="0%" y1="0%" x2="100%" y2="0%">
+              {isLpt ? (
+                <>
+                  <stop offset="0%" stopColor="#b45309" />
+                  <stop offset="24%" stopColor="#f59e0b" />
+                  <stop offset="50%" stopColor="#fbbf24" />
+                  <stop offset="76%" stopColor="#f59e0b" />
+                  <stop offset="100%" stopColor="#92400e" />
+                </>
+              ) : (
+                <>
+                  <stop offset="0%" stopColor="#1e3a8a" />
+                  <stop offset="24%" stopColor="#2563eb" />
+                  <stop offset="50%" stopColor="#3b82f6" />
+                  <stop offset="76%" stopColor="#2563eb" />
+                  <stop offset="100%" stopColor="#172554" />
+                </>
+              )}
+            </linearGradient>
+            <linearGradient id={`top-body-${uid}`} x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="#0f172a" />
+              <stop offset="20%" stopColor="#1e293b" />
+              <stop offset="50%" stopColor={isLpt ? '#334155' : '#3b4d6b'} />
+              <stop offset="80%" stopColor="#1e293b" />
+              <stop offset="100%" stopColor="#0f172a" />
+            </linearGradient>
+            <linearGradient id={`top-glass-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor={isLpt ? '#93c5fd' : '#bae6fd'} stopOpacity="0.68" />
+              <stop offset="48%" stopColor={isLpt ? '#1e3a5f' : '#0c4a6e'} stopOpacity="0.92" />
+              <stop offset="100%" stopColor="#020617" stopOpacity="0.98" />
+            </linearGradient>
+            <linearGradient id={`top-beam-${uid}`} x1="50%" y1="0%" x2="50%" y2="100%">
+              <stop offset="0%" stopColor={beamCore} stopOpacity={beamOpacity} />
+              <stop offset="46%" stopColor={beamEdge} stopOpacity={beamOpacity * 0.42} />
+              <stop offset="100%" stopColor={beamEdge} stopOpacity="0" />
+            </linearGradient>
+            <linearGradient id={`top-trail-${uid}`} x1="50%" y1="0%" x2="50%" y2="100%">
+              <stop offset="0%" stopColor={beamEdge} stopOpacity="0" />
+              <stop offset="100%" stopColor={beamEdge} stopOpacity="0.34" />
+            </linearGradient>
+            <linearGradient id={`top-fairing-${uid}`} x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor="#172554" />
+              <stop offset="55%" stopColor="#2563eb" />
+              <stop offset="100%" stopColor="#60a5fa" stopOpacity="0.85" />
+            </linearGradient>
+          </defs>
+
+          {/* Subtle overhead tire-track speed lines trailing behind truck */}
+          <line
+            x1="46"
+            y1="0"
+            x2="46"
+            y2="20"
+            stroke={`url(#top-trail-${uid})`}
+            strokeWidth="2.5"
+            strokeDasharray="4 3"
+            strokeDashoffset={-treadOffset}
+          />
+          <line
+            x1="98"
+            y1="0"
+            x2="98"
+            y2="20"
+            stroke={`url(#top-trail-${uid})`}
+            strokeWidth="2.5"
+            strokeDasharray="4 3"
+            strokeDashoffset={-treadOffset}
+          />
+
+          {/* Twin blinking volumetric headlight cones pointing straight ahead (downward toward dial) */}
+          <g className={beamBlinkClass}>
+            <polygon points="45,206 56,206 67,268 10,268" fill={`url(#top-beam-${uid})`} />
+            <polygon points="88,206 99,206 134,268 77,268" fill={`url(#top-beam-${uid})`} />
+            {/* Soft overlapping center spill */}
+            <polygon
+              points="52,208 92,208 112,258 32,258"
+              fill={`url(#top-beam-${uid})`}
+              opacity="0.32"
+            />
+          </g>
+
+          {/* Ground contact drop shadow beneath entire vehicle */}
+          <rect
+            x="38"
+            y="18"
+            width="68"
+            height="194"
+            rx="9"
+            fill="rgba(0,0,0,0.52)"
+          />
+
+          {/* Heavy twin-wheel rear axles peeking slightly beyond cargo edges */}
+          {rearAxles.map((y) => (
+            <g key={y}>
+              <rect
+                x="35.5"
+                y={y}
+                width="6"
+                height="20"
+                rx="2"
+                fill="#090d16"
+                stroke="#334155"
+                strokeWidth="0.9"
+              />
+              <rect
+                x="102.5"
+                y={y}
+                width="6"
+                height="20"
+                rx="2"
+                fill="#090d16"
+                stroke="#334155"
+                strokeWidth="0.9"
+              />
+              <line
+                x1="36.5"
+                y1={y + 4 + (treadOffset % 5)}
+                x2="40.5"
+                y2={y + 4 + (treadOffset % 5)}
+                stroke="#475569"
+                strokeWidth="0.8"
+              />
+              <line
+                x1="103.5"
+                y1={y + 4 + (treadOffset % 5)}
+                x2="107.5"
+                y2={y + 4 + (treadOffset % 5)}
+                stroke="#475569"
+                strokeWidth="0.8"
+              />
+            </g>
+          ))}
+
+          {/* Front steer tires peeking slightly beside cab wheel arches */}
+          <rect
+            x="36"
+            y="168"
+            width="5.5"
+            height="20"
+            rx="2"
+            fill="#090d16"
+            stroke="#475569"
+            strokeWidth="0.9"
+          />
+          <rect
+            x="102.5"
+            y="168"
+            width="5.5"
+            height="20"
+            rx="2"
+            fill="#090d16"
+            stroke="#475569"
+            strokeWidth="0.9"
+          />
+
+          {/* Chassis frame rails connecting cargo bed and cab */}
+          <rect x="57" y="138" width="6" height="16" fill="#0f172a" stroke="#334155" strokeWidth="0.8" />
+          <rect x="81" y="138" width="6" height="16" fill="#0f172a" stroke="#334155" strokeWidth="0.8" />
+          {/* Signa vertical exhaust stack cap behind driver side */}
+          {!isLpt && (
+            <circle cx="51" cy="146.5" r="3.4" fill="#64748b" stroke="#0f172a" strokeWidth="1" />
+          )}
+
+          {/* Cargo body / tipper bed seen straight from above */}
+          <rect
+            x="40"
+            y="16"
+            width="64"
+            height="126"
+            rx={isLpt ? 3.5 : 4.5}
+            fill={`url(#top-body-${uid})`}
+            stroke={isLpt ? '#64748b' : '#94a3b8'}
+            strokeWidth="1.2"
+          />
+
+          {/* Longitudinal brand livery edge stripes */}
+          <rect
+            x="41.5"
+            y="19"
+            width="4.5"
+            height="120"
+            rx="1"
+            fill={isLpt ? '#d97706' : '#2563eb'}
+            opacity="0.9"
+          />
+          <rect
+            x="98"
+            y="19"
+            width="4.5"
+            height="120"
+            rx="1"
+            fill={isLpt ? '#d97706' : '#2563eb'}
+            opacity="0.9"
+          />
+          <rect
+            x="47"
+            y="20"
+            width="1.4"
+            height="118"
+            fill={isLpt ? '#fef3c7' : '#bae6fd'}
+            opacity="0.52"
+          />
+          <rect
+            x="95.6"
+            y="20"
+            width="1.4"
+            height="118"
+            fill={isLpt ? '#fef3c7' : '#bae6fd'}
+            opacity="0.52"
+          />
+
+          {/* Cargo roof structure: classic tarpaulin bow ribs (LPT) vs ribbed steel tipper (Signa) */}
+          {isLpt ? (
+            <>
+              <rect
+                x="50"
+                y="21"
+                width="44"
+                height="116"
+                rx="2"
+                fill="rgba(15, 23, 42, 0.35)"
+                stroke="rgba(148, 163, 184, 0.25)"
+                strokeWidth="0.9"
+              />
+              {/* Central pitched tarpaulin spine */}
+              <line
+                x1="72"
+                y1="21"
+                x2="72"
+                y2="137"
+                stroke="rgba(226, 232, 240, 0.2)"
+                strokeWidth="2"
+              />
+              {[34, 51, 68, 85, 102, 119].map((y) => (
+                <line
+                  key={y}
+                  x1="48.5"
+                  y1={y}
+                  x2="95.5"
+                  y2={y}
+                  stroke="rgba(148, 163, 184, 0.34)"
+                  strokeWidth="1.5"
+                />
+              ))}
+            </>
+          ) : (
+            <>
+              {/* Inner recessed steel dump bed */}
+              <rect
+                x="50"
+                y="22"
+                width="44"
+                height="114"
+                rx="1.5"
+                fill="#111827"
+                stroke="#475569"
+                strokeWidth="1"
+              />
+              {[38, 56, 74, 92, 110, 128].map((y) => (
+                <g key={y}>
+                  <line
+                    x1="48"
+                    y1={y}
+                    x2="96"
+                    y2={y}
+                    stroke="rgba(148, 163, 184, 0.34)"
+                    strokeWidth="2.2"
+                  />
+                  <line
+                    x1="50"
+                    y1={y - 1.5}
+                    x2="94"
+                    y2={y - 1.5}
+                    stroke="rgba(186, 230, 253, 0.14)"
+                    strokeWidth="0.8"
+                  />
+                </g>
+              ))}
+              {/* Protective front headboard shield */}
+              <path
+                d="M 41 139 L 103 139 L 99 147 L 45 147 Z"
+                fill="#334155"
+                stroke="#94a3b8"
+                strokeWidth="0.9"
+              />
+            </>
+          )}
+
+          {/* Rear red tail lamps & amber side corner markers */}
+          <rect x="42" y="13.5" width="9" height="3.2" rx="1" fill="#ef4444" />
+          <rect x="93" y="13.5" width="9" height="3.2" rx="1" fill="#ef4444" />
+          <rect x="39.5" y="136" width="2.8" height="5" rx="0.8" fill="#f59e0b" />
+          <rect x="101.7" y="136" width="2.8" height="5" rx="0.8" fill="#f59e0b" />
+
+          {/* Dual-arm protruding side wing mirrors (left & right) */}
+          <line x1="42" y1="184" x2="31" y2="180" stroke="#94a3b8" strokeWidth="1.2" />
+          <line x1="42" y1="191" x2="31" y2="188" stroke="#64748b" strokeWidth="1" />
+          <rect
+            x="25.5"
+            y="178"
+            width="6"
+            height={isLpt ? 12 : 14}
+            rx="2"
+            fill="#0f172a"
+            stroke="#64748b"
+            strokeWidth="0.9"
+          />
+          <line x1="102" y1="184" x2="113" y2="180" stroke="#94a3b8" strokeWidth="1.2" />
+          <line x1="102" y1="191" x2="113" y2="188" stroke="#64748b" strokeWidth="1" />
+          <rect
+            x="112.5"
+            y="178"
+            width="6"
+            height={isLpt ? 12 : 14}
+            rx="2"
+            fill="#0f172a"
+            stroke="#64748b"
+            strokeWidth="0.9"
+          />
+
+          {/* Top-down TATA Cabin body */}
+          {isLpt ? (
+            <path
+              d="M 41 155 Q 41 150 48 150 L 96 150 Q 103 150 103 155 L 103 197 Q 103 206 95 206 L 49 206 Q 41 206 41 197 Z"
+              fill={`url(#top-cab-${uid})`}
+              stroke="#fde68a"
+              strokeWidth="0.9"
+            />
+          ) : (
+            <path
+              d="M 41 156 Q 41 150 49 150 L 95 150 Q 103 150 103 156 L 103 192 Q 103 206 92 207 L 52 207 Q 41 206 41 192 Z"
+              fill={`url(#top-cab-${uid})`}
+              stroke="#93c5fd"
+              strokeWidth="1"
+            />
+          )}
+
+          {/* Roof panel detail: LPT pressed roof hatch vs Signa aerodynamic wind fairing */}
+          {isLpt ? (
+            <>
+              <rect
+                x="53"
+                y="156"
+                width="38"
+                height="24"
+                rx="3"
+                fill="rgba(120, 53, 15, 0.25)"
+                stroke="rgba(254, 243, 199, 0.35)"
+                strokeWidth="0.9"
+              />
+              {/* Classic LPT ventilation roof hatch */}
+              <rect
+                x="63"
+                y="162"
+                width="18"
+                height="11"
+                rx="2"
+                fill="#d97706"
+                stroke="#78350f"
+                strokeWidth="0.9"
+              />
+              {/* Sun visor strip over windshield */}
+              <path d="M 45 184 Q 72 181 99 184 L 97 187 Q 72 184.5 47 187 Z" fill="#78350f" />
+              {/* Amber roof clearance marker lamps */}
+              <rect x="52" y="180.5" width="6" height="2.4" rx="1" fill="#fef08a" />
+              <rect x="86" y="180.5" width="6" height="2.4" rx="1" fill="#fef08a" />
+            </>
+          ) : (
+            <>
+              {/* Aerodynamic curved roof deflector dome */}
+              <path
+                d="M 46 153 L 98 153 Q 99 170 92 178 Q 72 183 52 178 Q 45 170 46 153 Z"
+                fill={`url(#top-fairing-${uid})`}
+                stroke="#93c5fd"
+                strokeWidth="0.8"
+              />
+              {/* Sculpted aero center ridge */}
+              <line x1="72" y1="154" x2="72" y2="179" stroke="rgba(224, 242, 254, 0.45)" strokeWidth="1.2" />
+              <rect
+                x="62"
+                y="163"
+                width="20"
+                height="9"
+                rx="2"
+                fill="rgba(15, 23, 42, 0.38)"
+                stroke="#7dd3fc"
+                strokeWidth="0.7"
+              />
+              {/* Ice-blue LED roof clearance markers */}
+              <rect x="52" y="180.5" width="6.5" height="2.2" rx="1" fill="#bae6fd" />
+              <rect x="85.5" y="180.5" width="6.5" height="2.2" rx="1" fill="#bae6fd" />
+            </>
+          )}
+
+          {/* Steeply raked panoramic front windshield seen from above + specular reflection & wipers */}
+          <path
+            d="M 46 186 Q 72 182.5 98 186 L 96 198.5 Q 72 201 48 198.5 Z"
+            fill={`url(#top-glass-${uid})`}
+            stroke="#020617"
+            strokeWidth="1.3"
+          />
+          <path
+            d="M 52 188 L 65 186.8 L 57 197.8 L 49.5 197 Z"
+            fill="rgba(255, 255, 255, 0.22)"
+          />
+          {/* Twin windshield wiper blades */}
+          <line x1="56" y1="198" x2="68" y2="191.5" stroke="#0f172a" strokeWidth="1.3" strokeLinecap="round" />
+          <line x1="76" y1="198" x2="88" y2="191.5" stroke="#0f172a" strokeWidth="1.3" strokeLinecap="round" />
+
+          {/* Heavy front steel bumper & nose grille lip */}
+          <path
+            d="M 40.5 201 L 103.5 201 L 102 208.5 Q 72 211 42 208.5 Z"
+            fill={isLpt ? '#1e293b' : '#0f172a'}
+            stroke="#64748b"
+            strokeWidth="1"
+          />
+          <rect
+            x="61"
+            y="202.5"
+            width="22"
+            height="3.6"
+            rx="1"
+            fill={isLpt ? '#cbd5e1' : '#38bdf8'}
+            opacity={isLpt ? '0.68' : '0.75'}
+          />
+
+          {/* Twin blinking bright front headlamps */}
+          <g className={bulbBlinkClass}>
+            {/* Left headlamp */}
+            <circle cx="50" cy="206.5" r="12" fill={bulbHaloOuter} />
+            <circle cx="50" cy="206.5" r="6.5" fill={bulbHaloInner} />
+            <rect x="44.5" y="203.5" width="11" height="5" rx="1.5" fill="#fef9c3" />
+            <rect x="46.5" y="204.6" width="7" height="2.8" rx="1" fill="#ffffff" />
+            {/* Right headlamp */}
+            <circle cx="94" cy="206.5" r="12" fill={bulbHaloOuter} />
+            <circle cx="94" cy="206.5" r="6.5" fill={bulbHaloInner} />
+            <rect x="88.5" y="203.5" width="11" height="5" rx="1.5" fill="#fef9c3" />
+            <rect x="90.5" y="204.6" width="7" height="2.8" rx="1" fill="#ffffff" />
+          </g>
+        </svg>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -140,10 +618,11 @@ export function TataTruckGraphic({
           {/* Subtle motion ground line */}
           <line x1="0" y1="143" x2="365" y2="143" stroke={`url(#lpt-ground-${uid})`} strokeWidth="1.5" />
 
-          {/* Dynamic halogen headlight volumetric cone toward speedometer */}
+          {/* Dynamic blinking halogen headlight volumetric cone toward speedometer */}
           <polygon
             points="335,102 428,68 428,136 335,118"
             fill={`url(#lpt-beam-${uid})`}
+            className={beamBlinkClass}
           />
 
           {/* Heavy chassis rail */}
@@ -238,10 +717,14 @@ export function TataTruckGraphic({
           <line x1="326" y1="89" x2="333" y2="89" stroke="#cbd5e1" strokeWidth="1" />
           <line x1="326" y1="94" x2="333" y2="94" stroke="#cbd5e1" strokeWidth="1" />
 
-          {/* Heavy front steel bumper & twin bright headlamps */}
+          {/* Heavy front steel bumper & twin blinking bright headlamps */}
           <path d="M 314 103 L 339 103 L 339 119 L 312 119 Z" fill="#1e293b" stroke="#64748b" strokeWidth="1" />
-          <rect x="332" y="106" width="6.5" height="9" rx="1.5" fill="#fef9c3" />
-          <rect x="334" y="107.5" width="4" height="6" rx="1" fill="#ffffff" />
+          <g className={bulbBlinkClass}>
+            <circle cx="337" cy="110.5" r="14" fill="rgba(254, 240, 138, 0.42)" />
+            <circle cx="337" cy="110.5" r="8" fill="rgba(254, 249, 195, 0.72)" />
+            <rect x="332" y="106" width="6.5" height="9" rx="1.5" fill="#fef9c3" />
+            <rect x="334" y="107.5" width="4" height="6" rx="1" fill="#ffffff" />
+          </g>
 
           {/* Rear & front wheel-arch fenders */}
           <path d="M 27 124 A 24 24 0 0 1 75 124" fill="none" stroke="#475569" strokeWidth="2.6" />
@@ -288,10 +771,11 @@ export function TataTruckGraphic({
           {/* Subtle motion ground line */}
           <line x1="0" y1="143" x2="365" y2="143" stroke={`url(#sig-ground-${uid})`} strokeWidth="1.5" />
 
-          {/* Sharp LED projector headlight cone toward speedometer */}
+          {/* Sharp blinking LED projector headlight cone toward speedometer */}
           <polygon
             points="338,100 428,66 428,134 338,116"
             fill={`url(#sig-beam-${uid})`}
+            className={beamBlinkClass}
           />
 
           {/* Chassis rail frame */}
@@ -387,18 +871,22 @@ export function TataTruckGraphic({
           <line x1="328" y1="87" x2="338" y2="87" stroke="#64748b" strokeWidth="1" />
           <line x1="328" y1="93" x2="338" y2="93" stroke="#64748b" strokeWidth="1" />
 
-          {/* Sculpted heavy Signa aero bumper + sharp angled LED DRL headlamp */}
+          {/* Sculpted heavy Signa aero bumper + sharp angled blinking LED DRL headlamp */}
           <path
             d="M 314 101 L 342 101 L 341 120 L 311 120 Z"
             fill="#0f172a"
             stroke="#64748b"
             strokeWidth="1"
           />
-          <path
-            d="M 332 104 L 340 103 L 340 112 L 332 113 Z"
-            fill="#e0f2fe"
-          />
-          <line x1="331" y1="104" x2="340" y2="103" stroke="#38bdf8" strokeWidth="1.5" />
+          <g className={bulbBlinkClass}>
+            <circle cx="338" cy="108" r="14" fill="rgba(56, 189, 248, 0.42)" />
+            <circle cx="338" cy="108" r="8" fill="rgba(224, 242, 254, 0.8)" />
+            <path
+              d="M 332 104 L 340 103 L 340 112 L 332 113 Z"
+              fill="#e0f2fe"
+            />
+            <line x1="331" y1="104" x2="340" y2="103" stroke="#7dd3fc" strokeWidth="1.8" />
+          </g>
 
           {/* Heavy wheel-arch fenders */}
           <path d="M 48 124 A 24 24 0 0 1 96 124" fill="none" stroke="#475569" strokeWidth="2.8" />
