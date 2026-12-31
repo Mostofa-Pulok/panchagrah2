@@ -89,8 +89,10 @@ import {
 import {
   parseAlternativeCodeTab,
   parseBranchStockForEstimate,
+  parseModelPartsTab,
   type ParsedAlternativeCode,
   type ParsedBranchEstimateStock,
+  type ParsedModelPartsMap,
 } from './utils/estimateEngine';
 import { FloatingChatWidget } from './components/FloatingChatWidget';
 import { SignedOutScreen } from './components/SignedOutScreen';
@@ -322,6 +324,7 @@ export default function App() {
   const [parsedRevenue, setParsedRevenue] = useState<ParsedRevenueReport | null>(null);
   const [parsedGrv, setParsedGrv] = useState<ParsedGrvReceipt | null>(null);
   const [parsedAlternativeCode, setParsedAlternativeCode] = useState<ParsedAlternativeCode | null>(null);
+  const [parsedModelParts, setParsedModelParts] = useState<ParsedModelPartsMap | null>(null);
   const [parsedPanchagarhEstimateStock, setParsedPanchagarhEstimateStock] =
     useState<ParsedBranchEstimateStock | null>(null);
   const [parsedTongiEstimateStock, setParsedTongiEstimateStock] =
@@ -429,6 +432,7 @@ export default function App() {
         preferred?.alternativeCodeTab,
         detected.alternativeCodeTab
       );
+      const modelPartsTab = resolveTab(preferred?.modelPartsTab, detected.modelPartsTab);
       const tongiStockTab = resolveTab(preferred?.tongiStockTab, detected.tongiStockTab);
       const tongiOpenJobCardTab = resolveTab(
         preferred?.tongiOpenJobCardTab,
@@ -448,6 +452,7 @@ export default function App() {
       const revenueChanged = shouldParse(revenueReportTab);
       const grvChanged = shouldParse(grvReceiptTab);
       const altChanged = shouldParse(alternativeCodeTab) || stockChanged || issueChanged;
+      const modelPartsChanged = shouldParse(modelPartsTab);
       const panchEstimateChanged = stockChanged || issueChanged;
       const tongiStockChanged = shouldParse(tongiStockTab);
       const tongiEstimateChanged = tongiStockChanged || issueChanged;
@@ -463,6 +468,7 @@ export default function App() {
       const revenueRows = revenueReportTab ? payload.tabs[revenueReportTab] ?? null : null;
       const grvRows = grvReceiptTab ? payload.tabs[grvReceiptTab] ?? null : null;
       const altCodeRows = alternativeCodeTab ? payload.tabs[alternativeCodeTab] ?? null : null;
+      const modelPartsRows = modelPartsTab ? payload.tabs[modelPartsTab] ?? null : null;
       const tongiStockRows = tongiStockTab ? payload.tabs[tongiStockTab] ?? null : null;
       const tongiOpenJobCardRows = tongiOpenJobCardTab
         ? payload.tabs[tongiOpenJobCardTab] ?? null
@@ -543,6 +549,16 @@ export default function App() {
         setParsedAlternativeCode(nextParsedAltCode);
       }
 
+      if (modelPartsChanged) {
+        const nextParsedModelParts =
+          modelPartsRows && modelPartsTab
+            ? parseModelPartsTab(modelPartsRows, modelPartsTab)
+            : null;
+        setParsedModelParts(nextParsedModelParts);
+      } else if (!modelPartsTab) {
+        setParsedModelParts(null);
+      }
+
       if (panchEstimateChanged) {
         const nextParsedPanchagarhEstimateStock =
           currentStockRows && currentStockTab
@@ -607,6 +623,7 @@ export default function App() {
         revenueReportTab,
         grvReceiptTab,
         alternativeCodeTab,
+        modelPartsTab,
         tongiStockTab,
         tongiOpenJobCardTab,
         tongiIssueReportTab,
@@ -951,6 +968,7 @@ export default function App() {
     setParsedRevenue(null);
     setParsedGrv(null);
     setParsedAlternativeCode(null);
+    setParsedModelParts(null);
     setParsedPanchagarhEstimateStock(null);
     setParsedTongiEstimateStock(null);
     setParsedTongiCurrentStock(null);
@@ -982,6 +1000,7 @@ export default function App() {
       revenueReportTab: '',
       grvReceiptTab: '',
       alternativeCodeTab: '',
+      modelPartsTab: '',
       tongiStockTab: '',
       tongiOpenJobCardTab: '',
       tongiIssueReportTab: '',
@@ -1675,6 +1694,7 @@ export default function App() {
         {activeTab === 'estimate' && (
           <EstimateDashboard
             parsedAlternativeCode={parsedAlternativeCode}
+            parsedModelParts={parsedModelParts}
             parsedCurrentStock={parsedCurrentStock}
             panchagarhBranchStock={parsedPanchagarhEstimateStock}
             tongiBranchStock={parsedTongiEstimateStock}

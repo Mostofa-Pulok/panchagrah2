@@ -200,6 +200,7 @@ export interface AppSettings {
   revenueReportTab?: string;
   grvReceiptTab?: string;
   alternativeCodeTab?: string;
+  modelPartsTab?: string;
   tongiStockTab?: string;
   tongiOpenJobCardTab?: string;
   tongiIssueReportTab?: string;

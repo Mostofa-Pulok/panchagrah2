@@ -815,6 +815,66 @@
   }
 }
 
+/* Dedicated A4 Landscape print styling for Local (LP) GRV Top Sheet */
+@page grv-topsheet-landscape {
+  size: A4 landscape;
+  margin: 10mm 10mm;
+}
+
+.grv-topsheet-table {
+  border-collapse: collapse;
+  width: 100%;
+  table-layout: fixed;
+}
+
+.grv-topsheet-table th,
+.grv-topsheet-table td {
+  border: 1px solid #000000;
+  padding: 4px 3px;
+  vertical-align: middle;
+}
+
+@media print {
+  .grv-topsheet-print {
+    page: grv-topsheet-landscape;
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .grv-topsheet-table th,
+  .grv-topsheet-table td {
+    border: 1px solid #000000 !important;
+    color: #000000 !important;
+    background: #ffffff !important;
+    overflow-wrap: break-word !important;
+    word-break: normal !important;
+  }
+
+  .grv-topsheet-table th {
+    font-weight: 700 !important;
+    text-align: center !important;
+    font-size: 8.2pt !important;
+    line-height: 1.18 !important;
+  }
+
+  .grv-topsheet-table td {
+    font-size: 8.5pt !important;
+    line-height: 1.25 !important;
+  }
+
+  .grv-topsheet-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+
 /* Dedicated A4 Portrait Fit-to-Width print styling for Workshop Estimate / Quotation */
 @page estimate-portrait {
   size: A4 portrait;

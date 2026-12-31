@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  FileSpreadsheet,
   MapPin,
   Package,
   Printer,
@@ -23,6 +24,15 @@ import {
   type ParsedGrvReceipt,
 } from '../utils/grvEngine';
 import { printWithFilename } from '../utils/printHelper';
+import {
+  buildInitialTopSheetRows,
+  deriveTopSheetPeriodLabel,
+  formatGrvHeaderDate,
+  GrvTopSheetModal,
+  GrvTopSheetPrint,
+  type TopSheetHeaderDraft,
+  type TopSheetRowDraft,
+} from './GrvTopSheetModal';
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -121,6 +131,21 @@ export function GrvDashboard({
   const [selectedGrvs, setSelectedGrvs] = useState<Set<string>>(() => new Set());
   const [printOverrideGrvNos, setPrintOverrideGrvNos] = useState<string[] | null>(null);
   const [printHint, setPrintHint] = useState<string | null>(null);
+  const [printMode, setPrintMode] = useState<'receipts' | 'topsheet'>('receipts');
+  const [topSheetOpen, setTopSheetOpen] = useState(false);
+  const [topSheetHeader, setTopSheetHeader] = useState<TopSheetHeaderDraft>({
+    branchName: 'PTS Panchagarh',
+    periodLabel: '',
+    refSerial: '',
+    headerDate: '',
+  });
+  const [topSheetRows, setTopSheetRows] = useState<TopSheetRowDraft[]>([]);
+
+  useEffect(() => {
+    const resetPrintMode = () => setPrintMode('receipts');
+    window.addEventListener('afterprint', resetPrintMode);
+    return () => window.removeEventListener('afterprint', resetPrintMode);
+  }, []);
 
   const report = useMemo(
     () => buildGrvReport(parsedGrv, parsedCurrentStock, parsedIssues, purchaseTypeFilter),
@@ -310,6 +335,7 @@ export function GrvDashboard({
       return;
     }
     setPrintHint(null);
+    setPrintMode('receipts');
     setPrintOverrideGrvNos(null);
     const singleDate = selectedDocs[0].isoDate || selectedDocs[0].rawDate;
     const filename =
@@ -319,8 +345,44 @@ export function GrvDashboard({
     printWithFilename(filename, 60);
   };
 
+  const handleOpenTopSheet = () => {
+    const selectedDocs = filteredDocuments.filter((d) => selectedGrvs.has(d.grvNo));
+    if (selectedDocs.length === 0) {
+      setPrintHint('Select one or more Local (LP) GRV checkboxes first, then click GRV Top Sheet.');
+      return;
+    }
+    setPrintHint(null);
+    const rows = buildInitialTopSheetRows(selectedDocs, (d) => getDisplayDocTotals(d).purchase);
+    const latestIso =
+      selectedDocs
+        .map((d) => d.isoDate)
+        .filter((x): x is string => Boolean(x))
+        .sort()
+        .slice(-1)[0] ?? null;
+    setTopSheetHeader({
+      branchName: workshopName?.trim() || 'PTS Panchagarh',
+      periodLabel: deriveTopSheetPeriodLabel(
+        activeDateBounds.startDate,
+        activeDateBounds.endDate,
+        selectedDocs
+      ),
+      refSerial: '',
+      headerDate: formatGrvHeaderDate(latestIso),
+    });
+    setTopSheetRows(rows);
+    setTopSheetOpen(true);
+  };
+
+  const handlePrintTopSheet = () => {
+    setPrintMode('topsheet');
+    const safeBranch = (topSheetHeader.branchName || 'PTS-Panchagarh').replace(/[^a-zA-Z0-9_-]+/g, '-');
+    const safePeriod = (topSheetHeader.periodLabel || 'LP').replace(/[^a-zA-Z0-9_-]+/g, '-');
+    printWithFilename(`GRV-Top-Sheet-${safeBranch}-${safePeriod}`, 80);
+  };
+
   const handlePrintSingle = (grvNo: string) => {
     setPrintHint(null);
+    setPrintMode('receipts');
     setPrintOverrideGrvNos([grvNo]);
     const doc = report.documents.find((d) => d.grvNo === grvNo);
     const docDate = doc?.isoDate || doc?.rawDate;
@@ -448,6 +510,17 @@ export function GrvDashboard({
                 <Printer className="w-4 h-4" aria-hidden="true" />
                 Print Selected{selectedVisibleCount > 0 ? ` (${selectedVisibleCount})` : ''}
               </button>
+
+              {purchaseTypeFilter === 'LP' && (
+                <button
+                  type="button"
+                  onClick={handleOpenTopSheet}
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 text-xs sm:text-sm font-medium text-[#0e7490] bg-cyan-50 border border-cyan-200 rounded-lg hover:bg-cyan-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
+                  GRV Top Sheet
+                </button>
+              )}
             </div>
           </div>
 
@@ -1081,7 +1154,25 @@ export function GrvDashboard({
         )}
       </div>
 
-      {/* Dedicated A4 Print View — Prints ONLY selected GRVs with Item Code, Location & parsed source */}
+      {/* Editable GRV Top Sheet Modal (Local LP only) */}
+      {topSheetOpen && (
+        <GrvTopSheetModal
+          header={topSheetHeader}
+          rows={topSheetRows}
+          onChangeHeader={setTopSheetHeader}
+          onChangeRows={setTopSheetRows}
+          onPrint={handlePrintTopSheet}
+          onClose={() => {
+            setTopSheetOpen(false);
+            setPrintMode('receipts');
+          }}
+        />
+      )}
+
+      {/* Dedicated A4 Landscape Top Sheet Print View vs Normal Portrait Receipts Print View */}
+      {printMode === 'topsheet' ? (
+        <GrvTopSheetPrint header={topSheetHeader} rows={topSheetRows} />
+      ) : (
       <div className="hidden grv-print-sheet">
         <div className="mb-3 pb-2 border-b border-black flex items-start justify-between gap-4">
           <div>
@@ -1191,6 +1282,7 @@ export function GrvDashboard({
           </div>
         )}
       </div>
+      )}
     </>
   );
 }

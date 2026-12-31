@@ -34,7 +34,9 @@ import {
   fmtSmartQty,
   formatEstimatePrintDate,
   generateEstimateRef,
+  getModelItemCodes,
   getVatLabel,
+  isModelMatchedItem,
   isValidEstimateChassisNo,
   isValidEstimateVehReg,
   loadEstimateDraft,
@@ -52,11 +54,13 @@ import {
   type EstimateUnitType,
   type ParsedAlternativeCode,
   type ParsedBranchEstimateStock,
+  type ParsedModelPartsMap,
 } from '../utils/estimateEngine';
 import { EstimatePrintSheet } from './EstimatePrintSheet';
 
 interface EstimateDashboardProps {
   parsedAlternativeCode: ParsedAlternativeCode | null;
+  parsedModelParts: ParsedModelPartsMap | null;
   parsedCurrentStock: ParsedCurrentStock | null;
   panchagarhBranchStock: ParsedBranchEstimateStock | null;
   tongiBranchStock: ParsedBranchEstimateStock | null;
@@ -72,6 +76,7 @@ function makeId(prefix: string): string {
 
 export function EstimateDashboard({
   parsedAlternativeCode,
+  parsedModelParts,
   parsedCurrentStock,
   panchagarhBranchStock,
   tongiBranchStock,
@@ -238,9 +243,20 @@ export function EstimateDashboard({
       .slice(0, 12);
   }, [vehicles, draft.vehicle.chassisNo]);
 
+  const activeModelItemCodes = useMemo(
+    () => getModelItemCodes(parsedModelParts, draft.vehicle.model),
+    [parsedModelParts, draft.vehicle.model]
+  );
+
   const groupedPartMatches = useMemo(
-    () => searchEstimateCatalogGrouped(partQuery, activeBranchStock, parsedAlternativeCode),
-    [partQuery, activeBranchStock, parsedAlternativeCode]
+    () =>
+      searchEstimateCatalogGrouped(
+        partQuery,
+        activeBranchStock,
+        parsedAlternativeCode,
+        activeModelItemCodes
+      ),
+    [partQuery, activeBranchStock, parsedAlternativeCode, activeModelItemCodes]
   );
 
   const handleSelectVehicle = (jc: JobCardLookupEntry) => {
@@ -1128,6 +1144,11 @@ export function EstimateDashboard({
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Searches <strong className="font-medium text-slate-700">{activeBranchPreset.stockSourceLabel}</strong> first (Col G: F/L only · Col E: PTS · Col M: Offer for F only), then falls back to <strong className="font-medium text-slate-700">Alternative Code</strong> (Col Q / T).
+                  {activeModelItemCodes && activeModelItemCodes.size > 0 && draft.vehicle.model.trim() && (
+                    <span className="ml-1.5 text-emerald-700 font-medium">
+                      · Showing {draft.vehicle.model.trim()} items first
+                    </span>
+                  )}
                 </p>
               </div>
             </div>
@@ -1230,6 +1251,7 @@ export function EstimateDashboard({
                                     key={`bf_${item.normalizedCode}_${item.flType}_${idx}`}
                                     item={item}
                                     active={flatIdx === activePartIdx}
+                                    modelMatch={isModelMatchedItem(item, activeModelItemCodes)}
                                     onSelect={() =>
                                       appendPartFromCatalog(item, Number.parseFloat(partQty) || 1)
                                     }
@@ -1253,6 +1275,7 @@ export function EstimateDashboard({
                                     key={`bl_${item.normalizedCode}_${item.flType}_${idx}`}
                                     item={item}
                                     active={flatIdx === activePartIdx}
+                                    modelMatch={isModelMatchedItem(item, activeModelItemCodes)}
                                     onSelect={() =>
                                       appendPartFromCatalog(item, Number.parseFloat(partQty) || 1)
                                     }
@@ -1289,6 +1312,7 @@ export function EstimateDashboard({
                                 key={`alt_${item.normalizedCode}_${idx}`}
                                 item={item}
                                 active={flatIdx === activePartIdx}
+                                modelMatch={isModelMatchedItem(item, activeModelItemCodes)}
                                 onSelect={() =>
                                   appendPartFromCatalog(item, Number.parseFloat(partQty) || 1)
                                 }
@@ -2076,10 +2100,12 @@ function EditableGroupRows({
 function PartSearchOptionRow({
   item,
   active,
+  modelMatch,
   onSelect,
 }: {
   item: AlternativeCodeEntry;
   active: boolean;
+  modelMatch?: boolean;
   onSelect: () => void;
 }) {
   return (
@@ -2087,7 +2113,7 @@ function PartSearchOptionRow({
       type="button"
       onClick={onSelect}
       className={`w-full text-left px-3 py-2.5 transition-colors cursor-pointer ${
-        active ? 'bg-blue-50' : 'hover:bg-slate-50'
+        active ? 'bg-blue-50' : modelMatch ? 'bg-emerald-50/40 hover:bg-emerald-50/70' : 'hover:bg-slate-50'
       }`}
     >
       <div className="flex items-center justify-between gap-2">
@@ -2102,6 +2128,11 @@ function PartSearchOptionRow({
               }`}
             >
               {item.flType}
+            </span>
+          )}
+          {modelMatch && (
+            <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-semibold font-sans align-middle bg-emerald-100 text-emerald-800">
+              Model
             </span>
           )}
           {item.altCode && item.altCode !== item.itemCode && (

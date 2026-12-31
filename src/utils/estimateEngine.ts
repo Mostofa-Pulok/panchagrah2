@@ -967,6 +967,177 @@ export function parseBranchStockForEstimate(
   };
 }
 
+export interface ParsedModelPartsMap {
+  tabName: string;
+  byModel: Map<string, Set<string>>;
+  modelCount: number;
+  linkCount: number;
+  rawModels: { key: string; label: string }[];
+}
+
+function normalizeModelMatchKey(raw: string): string {
+  return raw.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '');
+}
+
+/**
+ * Parses the "All (Model & Parts)" sheet tab:
+ *   Column B (index 1) = Model
+ *   Column C (index 2) = Item Code
+ * Supports both repeated model rows and merged Column B cells (resetting on empty rows).
+ */
+export function parseModelPartsTab(rows: string[][], tabName: string): ParsedModelPartsMap {
+  const byModel = new Map<string, Set<string>>();
+  const labelByKey = new Map<string, string>();
+  let linkCount = 0;
+
+  let startRow = 0;
+  for (let r = 0; r < Math.min(rows.length, 5); r++) {
+    const colB = (rows[r]?.[1] ?? '').trim().toLowerCase();
+    const colC = (rows[r]?.[2] ?? '').trim().toLowerCase();
+    if (/model/.test(colB) || /item|code|part/.test(colC)) {
+      startRow = r + 1;
+      break;
+    }
+  }
+
+  let lastModelKey = '';
+  for (let r = startRow; r < rows.length; r++) {
+    const row = rows[r];
+    if (!row) {
+      lastModelKey = '';
+      continue;
+    }
+    const rawModel = (row[1] ?? '').trim();
+    const rawCode = (row[2] ?? '').trim();
+
+    if (!rawModel && !rawCode) {
+      lastModelKey = '';
+      continue;
+    }
+
+    if (rawModel) {
+      const mKey = normalizeModelMatchKey(rawModel);
+      if (mKey) {
+        lastModelKey = mKey;
+        if (!labelByKey.has(mKey)) {
+          labelByKey.set(mKey, rawModel);
+        }
+      }
+    }
+
+    const codeNorm = normalizeCode(rawCode);
+    if (!lastModelKey || !codeNorm) continue;
+
+    let set = byModel.get(lastModelKey);
+    if (!set) {
+      set = new Set<string>();
+      byModel.set(lastModelKey, set);
+    }
+    if (!set.has(codeNorm)) {
+      set.add(codeNorm);
+      linkCount += 1;
+    }
+  }
+
+  const rawModels: { key: string; label: string }[] = [];
+  for (const key of byModel.keys()) {
+    rawModels.push({ key, label: labelByKey.get(key) ?? key });
+  }
+
+  return {
+    tabName,
+    byModel,
+    modelCount: byModel.size,
+    linkCount,
+    rawModels,
+  };
+}
+
+/**
+ * Resolves the set of normalized item codes associated with the given vehicle model.
+ * Tries exact normalized match first, then falls back to longest substring matches.
+ */
+export function getModelItemCodes(
+  parsed: ParsedModelPartsMap | null,
+  vehicleModel: string
+): Set<string> | null {
+  if (!parsed || parsed.modelCount === 0) return null;
+  const targetKey = normalizeModelMatchKey(vehicleModel);
+  if (!targetKey) return null;
+
+  const exact = parsed.byModel.get(targetKey);
+  if (exact && exact.size > 0) return exact;
+
+  // Fallback 1: vehicle model contains a mapped model key (e.g. "LPT 3118 Lx TRUCK CHASSIS" -> "LPT 3118")
+  let bestLen = 0;
+  const containedMatches: string[] = [];
+  for (const key of parsed.byModel.keys()) {
+    if (key.length < 4) continue;
+    if (targetKey.includes(key)) {
+      if (key.length > bestLen) {
+        bestLen = key.length;
+        containedMatches.length = 0;
+        containedMatches.push(key);
+      } else if (key.length === bestLen) {
+        containedMatches.push(key);
+      }
+    }
+  }
+  if (containedMatches.length > 0) {
+    const merged = new Set<string>();
+    for (const key of containedMatches) {
+      const codes = parsed.byModel.get(key);
+      if (codes) {
+        for (const c of codes) merged.add(c);
+      }
+    }
+    return merged.size > 0 ? merged : null;
+  }
+
+  // Fallback 2: mapped model key contains vehicle model (e.g. "3118" -> "LPT 3118")
+  if (targetKey.length >= 4) {
+    const merged = new Set<string>();
+    for (const key of parsed.byModel.keys()) {
+      if (key.includes(targetKey)) {
+        const codes = parsed.byModel.get(key);
+        if (codes) {
+          for (const c of codes) merged.add(c);
+        }
+      }
+    }
+    return merged.size > 0 ? merged : null;
+  }
+
+  return null;
+}
+
+export function isModelMatchedItem(
+  item: AlternativeCodeEntry,
+  modelCodes?: Set<string> | null
+): boolean {
+  if (!modelCodes || modelCodes.size === 0) return false;
+  if (item.normalizedCode && modelCodes.has(item.normalizedCode)) return true;
+  if (item.normalizedAltCode && modelCodes.has(item.normalizedAltCode)) return true;
+  return false;
+}
+
+function prioritizeByModel(
+  items: AlternativeCodeEntry[],
+  modelCodes?: Set<string> | null
+): AlternativeCodeEntry[] {
+  if (!modelCodes || modelCodes.size === 0) return items;
+  const matched: AlternativeCodeEntry[] = [];
+  const others: AlternativeCodeEntry[] = [];
+  for (const item of items) {
+    if (isModelMatchedItem(item, modelCodes)) {
+      matched.push(item);
+    } else {
+      others.push(item);
+    }
+  }
+  return matched.length > 0 ? [...matched, ...others] : items;
+}
+
 export interface GroupedEstimateSearchResult {
   branchF: AlternativeCodeEntry[];
   branchL: AlternativeCodeEntry[];
@@ -1012,18 +1183,26 @@ function rankSearchMatches(items: AlternativeCodeEntry[], rawQuery: string): Alt
 /**
  * Searches Active Branch Stock FIRST (separated into F and L rows),
  * then falls back to Alternative Code for codes NOT found in Branch Stock.
+ * When preferredModelCodes is provided, matching items appear first inside each group.
  */
 export function searchEstimateCatalogGrouped(
   query: string,
   branchStock: ParsedBranchEstimateStock | null,
-  altCode: ParsedAlternativeCode | null
+  altCode: ParsedAlternativeCode | null,
+  preferredModelCodes?: Set<string> | null
 ): GroupedEstimateSearchResult {
   const raw = query.trim();
   if (!raw) return { branchF: [], branchL: [], altMatches: [], flat: [] };
 
   const branchRanked = branchStock ? rankSearchMatches(branchStock.entries, raw) : [];
-  const branchF = branchRanked.filter((e) => e.flType === 'F').slice(0, 12);
-  const branchL = branchRanked.filter((e) => e.flType === 'L').slice(0, 12);
+  const branchF = prioritizeByModel(
+    branchRanked.filter((e) => e.flType === 'F'),
+    preferredModelCodes
+  ).slice(0, 12);
+  const branchL = prioritizeByModel(
+    branchRanked.filter((e) => e.flType === 'L'),
+    preferredModelCodes
+  ).slice(0, 12);
 
   // Exclude from Alternative Code any code already present in the Branch Stock results
   const foundInBranch = new Set<string>();
@@ -1033,13 +1212,14 @@ export function searchEstimateCatalogGrouped(
   }
 
   const altRanked = altCode ? rankSearchMatches(altCode.entries, raw) : [];
-  const altMatches = altRanked
-    .filter((e) => {
+  const altMatches = prioritizeByModel(
+    altRanked.filter((e) => {
       if (e.normalizedCode && foundInBranch.has(e.normalizedCode)) return false;
       if (e.normalizedAltCode && foundInBranch.has(e.normalizedAltCode)) return false;
       return true;
-    })
-    .slice(0, 12);
+    }),
+    preferredModelCodes
+  ).slice(0, 12);
 
   return {
     branchF,
