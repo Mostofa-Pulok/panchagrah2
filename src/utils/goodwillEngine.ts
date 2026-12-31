@@ -760,7 +760,7 @@ export function exportGoodwillWorkbookXlsx(params: {
         'Customer Name',
         'Model',
         'Vehicle Reg./Chassis no.',
-        'S/Parts & Oil',
+        'Spare Parts & Oil',
         'Labor',
         'Total Bill Amount',
         'Customer Paid/Warranty Claim',
@@ -833,7 +833,7 @@ export function exportGoodwillWorkbookXlsx(params: {
       { wch: 30 }, // Customer Name
       { wch: 24 }, // Model
       { wch: 24 }, // Vehicle Reg./Chassis no.
-      { wch: 13 }, // S/Parts & Oil
+      { wch: 17 }, // Spare Parts & Oil
       { wch: 12 }, // Labor
       { wch: 15 }, // Total Bill Amount
       { wch: 18 }, // Customer Paid/Warranty Claim

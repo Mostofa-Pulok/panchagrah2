@@ -198,7 +198,10 @@ export function IssueRecordsView({
     const lube = { amt: 0, qty: 0, lines: 0, fpAmt: 0, lpAmt: 0, otherAmt: 0 };
     const other = { amt: 0, qty: 0, lines: 0 };
 
-    const issueTypeMap = new Map<string, { label: string; amt: number; qty: number; lines: number }>();
+    const issueTypeMap = new Map<
+      string,
+      { label: string; amt: number; qty: number; lines: number; jobCardSet: Set<string> }
+    >();
 
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i];
@@ -252,10 +255,20 @@ export function IssueRecordsView({
 
       const itLabel = (r.issueType || '').trim() || 'Unspecified';
       const itKey = itLabel.toLowerCase();
-      const itEntry = issueTypeMap.get(itKey) ?? { label: itLabel, amt: 0, qty: 0, lines: 0 };
+      const itEntry = issueTypeMap.get(itKey) ?? {
+        label: itLabel,
+        amt: 0,
+        qty: 0,
+        lines: 0,
+        jobCardSet: new Set<string>(),
+      };
       itEntry.amt += amt;
       itEntry.qty += qty;
       itEntry.lines += 1;
+      const jcKey = (r.normalizedJobCard || '').trim();
+      if (jcKey && jcKey !== '-') {
+        itEntry.jobCardSet.add(jcKey);
+      }
       issueTypeMap.set(itKey, itEntry);
     }
 
@@ -283,9 +296,9 @@ export function IssueRecordsView({
       lp,
       lube,
       other,
-      byIssueType: Array.from(issueTypeMap.values()).sort(
-        (a, b) => b.amt - a.amt || b.lines - a.lines
-      ),
+      byIssueType: Array.from(issueTypeMap.values())
+        .map(({ jobCardSet, ...rest }) => ({ ...rest, jobCards: jobCardSet.size }))
+        .sort((a, b) => b.amt - a.amt || b.lines - a.lines),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [parsedIssues, effectiveMonthKey, lubricantCodeSet]);
@@ -382,7 +395,7 @@ export function IssueRecordsView({
       'Issue Type',
       'Model',
       'Qty',
-      'Amount (Excl. VAT)',
+      'Cost Price',
     ];
     const rows = filteredRecords.map((r) => {
       const cat = isStockTransferRow(r) ? 'Stock Transfer' : classifyCategory(r);
@@ -514,7 +527,7 @@ export function IssueRecordsView({
             <h1 className="text-base sm:text-lg font-bold text-slate-900">Issue Report</h1>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            {activeMonthLabel} · All issued parts & lubricants (Excl. VAT
+            {activeMonthLabel} · All issued parts &amp; lubricants (Cost price
             {monthData.transferRows.length > 0
               ? ` · ${monthData.transferRows.length} stock transfers separated`
               : ''}
@@ -566,7 +579,7 @@ export function IssueRecordsView({
                 : 'border-slate-200 hover:border-slate-300'
             }`}
           >
-            <div className="text-xs text-slate-500 font-medium">All Issued (Excl. VAT)</div>
+            <div className="text-xs text-slate-500 font-medium">All Issued (Cost Price)</div>
             <div className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
               {fmtBdt(monthData.totalAmt)}
             </div>
@@ -673,7 +686,7 @@ export function IssueRecordsView({
           <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-xs font-semibold text-slate-700 uppercase tracking-wide">
-                By Type (Excl. VAT)
+                By Type (Cost Price)
               </h2>
               <span className="text-[11px] text-slate-500">Click a row to filter below</span>
             </div>
@@ -720,7 +733,7 @@ export function IssueRecordsView({
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col">
             <div className="px-4 sm:px-5 py-3 border-b border-slate-100 flex items-center justify-between gap-2">
               <h2 className="text-xs font-semibold text-slate-700 uppercase tracking-wide">
-                By Issue Type (Excl. VAT)
+                By Issue Type (Cost Price)
               </h2>
               <span className="text-[11px] text-slate-500">Click to filter details</span>
             </div>
@@ -729,6 +742,9 @@ export function IssueRecordsView({
                 <thead className="bg-slate-50 text-slate-500 border-b border-slate-100">
                   <tr>
                     <th className="text-left font-medium px-4 py-2">Issue Type</th>
+                    <th className="text-right font-medium px-2.5 py-2 whitespace-nowrap">
+                      Job Cards
+                    </th>
                     <th className="text-right font-medium px-2.5 py-2">Lines</th>
                     <th className="text-right font-medium px-2.5 py-2">Amount</th>
                     <th className="text-right font-medium px-4 py-2 whitespace-nowrap">Share %</th>
@@ -737,7 +753,7 @@ export function IssueRecordsView({
                 <tbody className="divide-y divide-slate-100">
                   {monthData.byIssueType.length === 0 ? (
                     <tr>
-                      <td colSpan={4} className="px-4 py-6 text-center text-slate-500">
+                      <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
                         No sales rows in {activeMonthLabel}.
                       </td>
                     </tr>
@@ -770,6 +786,9 @@ export function IssueRecordsView({
                                 }}
                               />
                             </div>
+                          </td>
+                          <td className="px-2.5 py-2 text-right font-mono tabular-nums font-medium text-slate-800 whitespace-nowrap">
+                            {row.jobCards}
                           </td>
                           <td className="px-2.5 py-2 text-right font-mono tabular-nums text-slate-600 whitespace-nowrap">
                             {row.lines}
@@ -972,7 +991,7 @@ export function IssueRecordsView({
                 <th className="py-2.5 px-3 font-semibold">Model</th>
                 <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">Qty</th>
                 <th className="py-2.5 px-3.5 font-semibold text-right whitespace-nowrap">
-                  Amount (Excl. VAT)
+                  Cost Price
                 </th>
               </tr>
             </thead>

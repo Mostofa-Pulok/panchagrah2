@@ -874,7 +874,7 @@ export function SheetSetupPanel({
             </div>
             <p className="font-mono text-[11px] leading-relaxed text-slate-700">
               Labor A–I (Col D = Job Card No, Col H = Labor Amt) · Spare Parts K–V (Col N = Job
-              Card No, Col U = S/Parts &amp; Oil Amt)
+              Card No, Col U = Spare Parts &amp; Oil Amt)
             </p>
             <p className="mt-1.5 text-slate-500">
               Filters only <strong className="font-medium text-slate-700">C_</strong> credit job

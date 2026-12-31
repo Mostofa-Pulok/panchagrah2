@@ -39,6 +39,7 @@ import {
   ServicingEstimatePrint,
   type ServicingEstimateDetails,
 } from './ServicingEstimatePrint';
+import { printWithFilename } from '../utils/printHelper';
 
 type ModelListFilter = 'all' | 'saved' | 'with_history';
 
@@ -751,7 +752,14 @@ export function ServicingDashboard({
 
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={() =>
+              printWithFilename(
+                `Servicing-Estimate-${selectedProfile?.modelName || 'Model'}${
+                  estimateDetails.vehRegNo ? `-${estimateDetails.vehRegNo}` : ''
+                }`,
+                40
+              )
+            }
             disabled={!selectedProfile || summary.filledCount === 0}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
           >
@@ -1791,7 +1799,14 @@ export function ServicingDashboard({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  onClick={() =>
+                    printWithFilename(
+                      `Servicing-Estimate-${selectedProfile.modelName}${
+                        estimateDetails.vehRegNo ? `-${estimateDetails.vehRegNo}` : ''
+                      }`,
+                      40
+                    )
+                  }
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-[#1e40af] rounded-lg hover:bg-[#1e3a8a] cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" aria-hidden="true" />

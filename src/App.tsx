@@ -62,6 +62,7 @@ import {
   type ParsedCurrentStock,
 } from './utils/inventoryEngine';
 import { computeVehicleReport } from './utils/vehicleEngine';
+import { printWithFilename } from './utils/printHelper';
 import {
   buildFleetReport,
   parseFleetCustomerTab,
@@ -1767,7 +1768,12 @@ export default function App() {
               onUpdateNote={handleUpdateNote}
               onDrillDown={handleDrillDown}
               onExportCsv={handleExportCsv}
-              onPrint={() => window.print()}
+              onPrint={() =>
+                printWithFilename(
+                  `Scrap-Disposal-${settings.workshopName || 'Workshop'}-${settings.startDate}-to-${settings.endDate}`,
+                  40
+                )
+              }
               multiplyOilByPackSize={settings.multiplyOilByPackSize}
               readOnly={false}
             />

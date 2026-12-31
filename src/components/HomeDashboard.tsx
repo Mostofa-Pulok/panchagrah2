@@ -294,7 +294,7 @@ export function HomeDashboard({
   );
   const maxTrendAmt = Math.max(1, ...trendMonths.map((m) => m.totalAmt));
 
-  // Issue Report Spare Parts Sales (Excl. VAT) — synced with the selected month above.
+  // Issue Report Spare Parts (Cost Price) — synced with the selected month above.
   // Lubricants (from Current Stock OR Issue Report group) are pulled out of FP & LP into their own bucket.
   const issuePartsSales = useMemo(() => {
     const empty = {
@@ -306,7 +306,7 @@ export function HomeDashboard({
       lp: { amt: 0, qty: 0, lines: 0 },
       lube: { amt: 0, qty: 0, lines: 0, fpAmt: 0, lpAmt: 0, otherAmt: 0 },
       other: { amt: 0, qty: 0, lines: 0 },
-      byIssueType: [] as { label: string; amt: number; qty: number; lines: number }[],
+      byIssueType: [] as { label: string; amt: number; qty: number; lines: number; jobCards: number }[],
     };
     const rows = parsedIssues?.rawRows;
     if (!rows || rows.length === 0) return null;
@@ -326,7 +326,10 @@ export function HomeDashboard({
     const lp = { amt: 0, qty: 0, lines: 0 };
     const lube = { amt: 0, qty: 0, lines: 0, fpAmt: 0, lpAmt: 0, otherAmt: 0 };
     const other = { amt: 0, qty: 0, lines: 0 };
-    const issueTypeMap = new Map<string, { label: string; amt: number; qty: number; lines: number }>();
+    const issueTypeMap = new Map<
+      string,
+      { label: string; amt: number; qty: number; lines: number; jobCardSet: Set<string> }
+    >();
 
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i];
@@ -377,10 +380,15 @@ export function HomeDashboard({
         amt: 0,
         qty: 0,
         lines: 0,
+        jobCardSet: new Set<string>(),
       };
       itEntry.amt += amt;
       itEntry.qty += qty;
       itEntry.lines += 1;
+      const jcKey = (r.normalizedJobCard || '').trim();
+      if (jcKey && jcKey !== '-') {
+        itEntry.jobCardSet.add(jcKey);
+      }
       issueTypeMap.set(itKey, itEntry);
     }
 
@@ -395,9 +403,9 @@ export function HomeDashboard({
       lp,
       lube,
       other,
-      byIssueType: Array.from(issueTypeMap.values()).sort(
-        (a, b) => b.amt - a.amt || b.lines - a.lines
-      ),
+      byIssueType: Array.from(issueTypeMap.values())
+        .map(({ jobCardSet, ...rest }) => ({ ...rest, jobCards: jobCardSet.size }))
+        .sort((a, b) => b.amt - a.amt || b.lines - a.lines),
     };
   }, [parsedIssues, effectiveSalesKey, lubricantInventoryReport]);
 
@@ -1074,16 +1082,16 @@ export function HomeDashboard({
         </section>
       )}
 
-      {/* Issue Report Spare Parts Sales (Excl. VAT) — directly below Monthly Workshop Sales */}
+      {/* Issue Report Spare Parts (Cost Price) — directly below Monthly Workshop Sales */}
       {issuePartsSales && (
         <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-semibold text-slate-900">
-                Issue Report Spare Parts Sales (Excl. VAT)
+                Issue Report Spare Parts (Cost Price)
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                {activeSalesBucket.label} · From Issue Report (VAT excluded
+                {activeSalesBucket.label} · From Issue Report (Cost price
                 {issuePartsSales.excludedTransfers > 0
                   ? ` · ${issuePartsSales.excludedTransfers} stock transfer rows excluded`
                   : ''}
@@ -1105,10 +1113,10 @@ export function HomeDashboard({
             </div>
           ) : (
             <div className="p-5 space-y-5">
-              {/* 5 Mini KPIs: Total Excl. VAT, FP Parts, LP Parts, Lubricants (FP+LP), vs Job Card Incl. VAT */}
+              {/* 5 Mini KPIs: Total Cost Price, FP Parts, LP Parts, Lubricants (FP+LP), vs Job Card Spare */}
               <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
                 <div className="p-3.5 bg-slate-50 rounded-lg">
-                  <div className="text-xs text-slate-500">Total Sales (Excl. VAT)</div>
+                  <div className="text-xs text-slate-500">Total Cost Price</div>
                   <div className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
                     {fmtBdt(issuePartsSales.totalAmt)}
                   </div>
@@ -1125,7 +1133,7 @@ export function HomeDashboard({
                   </div>
                   <div className="text-[11px] text-blue-700 mt-0.5 font-mono tabular-nums">
                     {issuePartsSales.totalAmt > 0
-                      ? `${((issuePartsSales.fp.amt / issuePartsSales.totalAmt) * 100).toFixed(1)}% of sales`
+                      ? `${((issuePartsSales.fp.amt / issuePartsSales.totalAmt) * 100).toFixed(1)}% of cost`
                       : '0.0%'}{' '}
                     · {issuePartsSales.fp.lines} lines
                   </div>
@@ -1138,7 +1146,7 @@ export function HomeDashboard({
                   </div>
                   <div className="text-[11px] text-teal-700 mt-0.5 font-mono tabular-nums">
                     {issuePartsSales.totalAmt > 0
-                      ? `${((issuePartsSales.lp.amt / issuePartsSales.totalAmt) * 100).toFixed(1)}% of sales`
+                      ? `${((issuePartsSales.lp.amt / issuePartsSales.totalAmt) * 100).toFixed(1)}% of cost`
                       : '0.0%'}{' '}
                     · {issuePartsSales.lp.lines} lines
                   </div>
@@ -1151,7 +1159,7 @@ export function HomeDashboard({
                   </div>
                   <div className="text-[11px] text-amber-800 mt-0.5 font-mono tabular-nums">
                     {issuePartsSales.totalAmt > 0
-                      ? `${((issuePartsSales.lube.amt / issuePartsSales.totalAmt) * 100).toFixed(1)}% of sales`
+                      ? `${((issuePartsSales.lube.amt / issuePartsSales.totalAmt) * 100).toFixed(1)}% of cost`
                       : '0.0%'}{' '}
                     · {issuePartsSales.lube.lines} lines
                   </div>
@@ -1180,7 +1188,7 @@ export function HomeDashboard({
                 <div className="border border-slate-100 rounded-lg p-4 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-xs font-semibold text-slate-700">
-                      By Type (Excl. VAT)
+                      By Type (Cost Price)
                     </h3>
                     <span className="text-[11px] text-slate-500">
                       Lubricants separated from FP & LP
@@ -1269,13 +1277,16 @@ export function HomeDashboard({
                 {/* Right: By Issue Type */}
                 <div className="border border-slate-100 rounded-lg overflow-hidden">
                   <div className="bg-slate-50 px-3.5 py-2.5 border-b border-slate-100 text-xs font-semibold text-slate-700">
-                    By Issue Type (Excl. VAT)
+                    By Issue Type (Cost Price)
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-xs">
                       <thead className="bg-white text-slate-500 border-b border-slate-100">
                         <tr>
                           <th className="text-left font-medium px-3.5 py-2">Issue Type</th>
+                          <th className="text-right font-medium px-2.5 py-2 whitespace-nowrap">
+                            Job Cards
+                          </th>
                           <th className="text-right font-medium px-2.5 py-2">Lines</th>
                           <th className="text-right font-medium px-2.5 py-2">Amount</th>
                           <th className="text-right font-medium px-3.5 py-2 whitespace-nowrap">
@@ -1301,6 +1312,9 @@ export function HomeDashboard({
                                     }}
                                   />
                                 </div>
+                              </td>
+                              <td className="px-2.5 py-2 text-right font-mono tabular-nums font-medium text-slate-800 whitespace-nowrap">
+                                {row.jobCards}
                               </td>
                               <td className="px-2.5 py-2 text-right font-mono tabular-nums text-slate-600 whitespace-nowrap">
                                 {row.lines}

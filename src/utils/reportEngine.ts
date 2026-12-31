@@ -505,7 +505,8 @@ export function parseIssueReportTab(rows: string[][], tabName: string): ParsedIs
   const descIdx = findColumnIndex(headers, ['Description', 'Discription']);
   const addlDescIdx = findColumnIndex(headers, ["Add'l Description", 'Addl Description', 'Additional Description']);
   const groupIdx = findColumnIndex(headers, ['Group']);
-  const jobCardIdx = findColumnIndex(headers, ['Job Card No', 'Job Card', 'JC No']);
+  const detectedJobCardIdx = findColumnIndex(headers, ['Job Card No', 'Job Card', 'JC No', 'JC']);
+  const jobCardIdx = detectedJobCardIdx !== -1 ? detectedJobCardIdx : (headers.length > 9 ? 9 : -1);
   const dateIdx = findColumnIndex(headers, ['Issue Date', 'Date']);
   const issueTypeIdx = findColumnIndex(headers, ['Issue Type', 'Service Type']);
   const qtyIdx = findColumnIndex(headers, ['Qty', 'Quantity', 'Issued Qty']);

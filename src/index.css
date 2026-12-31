@@ -209,6 +209,15 @@
 @page goodwill-portrait {
   size: A4 portrait;
   margin: 0.7in 0.35in 0.5in 0.35in;
+
+  @bottom-right {
+    content: "Page " counter(page) " of " counter(pages);
+    font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 7.5pt;
+    color: #000000;
+    vertical-align: top;
+    padding-top: 6px;
+  }
 }
 
 .goodwill-print-table {
@@ -240,10 +249,8 @@
   }
 
   .goodwill-print-page {
-    display: flex !important;
-    flex-direction: column !important;
+    display: block !important;
     width: 100% !important;
-    min-height: 10.25in !important;
     box-sizing: border-box !important;
   }
 
@@ -266,16 +273,6 @@
     margin-top: 10px !important;
   }
 
-  .goodwill-print-page-footer {
-    margin-top: auto !important;
-    padding-top: 8px !important;
-    display: flex !important;
-    align-items: center !important;
-    justify-content: space-between !important;
-    font-size: 7.5pt !important;
-    color: #000000 !important;
-  }
-
   .goodwill-table-scroll {
     overflow: visible !important;
     padding: 0 !important;
@@ -290,18 +287,18 @@
     line-height: 1.2 !important;
   }
 
-  .goodwill-print-table col.gw-col-sl { width: 3.2%; }
-  .goodwill-print-table col.gw-col-branch { width: 7.3%; }
-  .goodwill-print-table col.gw-col-job { width: 5.2%; }
-  .goodwill-print-table col.gw-col-customer { width: 17.5%; }
-  .goodwill-print-table col.gw-col-model { width: 13.5%; }
-  .goodwill-print-table col.gw-col-reg { width: 13.5%; }
-  .goodwill-print-table col.gw-col-parts { width: 6.4%; }
-  .goodwill-print-table col.gw-col-labor { width: 5.8%; }
-  .goodwill-print-table col.gw-col-total { width: 6.5%; }
-  .goodwill-print-table col.gw-col-paid { width: 6.8%; }
+  .goodwill-print-table col.gw-col-sl { width: 3.0%; }
+  .goodwill-print-table col.gw-col-branch { width: 7.0%; }
+  .goodwill-print-table col.gw-col-job { width: 5.0%; }
+  .goodwill-print-table col.gw-col-customer { width: 16.2%; }
+  .goodwill-print-table col.gw-col-model { width: 13.2%; }
+  .goodwill-print-table col.gw-col-reg { width: 13.0%; }
+  .goodwill-print-table col.gw-col-parts { width: 7.6%; }
+  .goodwill-print-table col.gw-col-labor { width: 5.5%; }
+  .goodwill-print-table col.gw-col-total { width: 6.4%; }
+  .goodwill-print-table col.gw-col-paid { width: 7.6%; }
   .goodwill-print-table col.gw-col-claim { width: 6.3%; }
-  .goodwill-print-table col.gw-col-date { width: 8.0%; }
+  .goodwill-print-table col.gw-col-date { width: 9.2%; }
 
   .goodwill-print-table th,
   .goodwill-print-table td {

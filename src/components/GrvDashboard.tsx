@@ -22,6 +22,7 @@ import {
   type GrvSourceCategory,
   type ParsedGrvReceipt,
 } from '../utils/grvEngine';
+import { printWithFilename } from '../utils/printHelper';
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -310,17 +311,21 @@ export function GrvDashboard({
     }
     setPrintHint(null);
     setPrintOverrideGrvNos(null);
-    window.setTimeout(() => {
-      window.print();
-    }, 60);
+    const singleDate = selectedDocs[0].isoDate || selectedDocs[0].rawDate;
+    const filename =
+      selectedDocs.length === 1
+        ? `GRV-${selectedDocs[0].grvNo}${singleDate ? `-${singleDate}` : ''}`
+        : `GRV-Receipts-${selectedDocs.length}-Docs`;
+    printWithFilename(filename, 60);
   };
 
   const handlePrintSingle = (grvNo: string) => {
     setPrintHint(null);
     setPrintOverrideGrvNos([grvNo]);
-    window.setTimeout(() => {
-      window.print();
-    }, 60);
+    const doc = report.documents.find((d) => d.grvNo === grvNo);
+    const docDate = doc?.isoDate || doc?.rawDate;
+    const filename = `GRV-${grvNo}${docDate ? `-${docDate}` : ''}`;
+    printWithFilename(filename, 60);
   };
 
   const printDocuments = useMemo(() => {

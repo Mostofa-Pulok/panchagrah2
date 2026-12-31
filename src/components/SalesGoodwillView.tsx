@@ -30,6 +30,7 @@ import {
   type GoodwillPeriodMode,
   type ParsedRevenueReport,
 } from '../utils/goodwillEngine';
+import { printWithFilename } from '../utils/printHelper';
 
 interface SalesGoodwillViewProps {
   parsedRevenue: ParsedRevenueReport | null;
@@ -224,20 +225,22 @@ export function SalesGoodwillView({
 
   const handlePrintSingleGroup = (groupKey: GoodwillGroupKey) => {
     setPrintingGroup(groupKey);
-    requestAnimationFrame(() => {
-      setTimeout(() => {
-        window.print();
-      }, 60);
-    });
+    const groupObj = report?.groups.find((g) => g.def.key === groupKey);
+    const groupLabel = (groupObj?.def.sheetTabName ?? groupKey).replace(/\s+/g, '-');
+    const safePeriod = periodLabel.replace(/[^a-zA-Z0-9_-]+/g, '-');
+    const safeBranch = displayBranch.replace(/[^a-zA-Z0-9_-]+/g, '-');
+    printWithFilename(`Sales-GoodWill-${groupLabel}-${safeBranch}-${safePeriod}`, 60);
   };
 
   const handlePrintAllVisible = () => {
     setPrintingGroup(null);
-    requestAnimationFrame(() => {
-      setTimeout(() => {
-        window.print();
-      }, 40);
-    });
+    const groupLabel =
+      selectedGroup === 'ALL'
+        ? 'All-Sheets'
+        : (visibleGroups[0]?.def.sheetTabName ?? selectedGroup).replace(/\s+/g, '-');
+    const safePeriod = periodLabel.replace(/[^a-zA-Z0-9_-]+/g, '-');
+    const safeBranch = displayBranch.replace(/[^a-zA-Z0-9_-]+/g, '-');
+    printWithFilename(`Sales-GoodWill-${groupLabel}-${safeBranch}-${safePeriod}`, 40);
   };
 
   const handleStepMonth = (delta: number) => {
@@ -554,7 +557,7 @@ export function SalesGoodwillView({
           </div>
 
           <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
-            <div className="text-xs font-medium text-slate-500">Total S/Parts &amp; Oil</div>
+            <div className="text-xs font-medium text-slate-500">Total Spare Parts &amp; Oil</div>
             <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
               {formatGoodwillAmount(report.totals.parts)}
             </div>
@@ -641,7 +644,7 @@ export function SalesGoodwillView({
                 Vehicle Reg./Chassis no.
               </th>
               <th className="px-2 py-2.5 font-bold text-center w-24 leading-tight">
-                S/Parts &amp; Oil
+                Spare Parts &amp; Oil
               </th>
               <th className="px-2 py-2.5 font-bold text-center w-20">Labor</th>
               <th className="px-2 py-2.5 font-bold text-center w-24 leading-tight">
@@ -922,16 +925,6 @@ export function SalesGoodwillView({
                         </tbody>
                       </table>
                     </div>
-
-                    {/* Bottom continuation & page indicator (no signatures) */}
-                    <div className="goodwill-print-page-footer">
-                      <span className="font-medium">
-                        {!isLastChunk ? 'Continued on next page →' : ''}
-                      </span>
-                      <span className="font-mono tabular-nums">
-                        Page {chunkIdx + 1} of {printChunks.length}
-                      </span>
-                    </div>
                   </div>
                 );
               })}
@@ -1031,7 +1024,7 @@ export function SalesGoodwillView({
                           Model
                         </th>
                         <th className="px-2.5 py-1.5 text-right border-b border-slate-200">
-                          S/Parts &amp; Oil
+                          Spare Parts &amp; Oil
                         </th>
                         <th className="px-2.5 py-1.5 text-right border-b border-slate-200">
                           Labor
