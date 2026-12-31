@@ -16,8 +16,13 @@ import { isBilledJobStatus } from '../utils/vehicleEngine';
 import type { FleetReport } from '../utils/fleetEngine';
 import type { GoodwillReport } from '../utils/goodwillEngine';
 import type { ServicingDataset, ServicingModelKit } from '../utils/servicingEngine';
-import type { ParsedOpenJobCards } from '../utils/reportEngine';
+import type { ParsedIssueReport, ParsedOpenJobCards } from '../utils/reportEngine';
 import { formatAmount, formatDisplayDate, formatQty } from '../utils/reportEngine';
+import {
+  classifyPurchaseType,
+  isLubricantGroup,
+  isStockTransferRow,
+} from '../utils/inventoryEngine';
 import { computeQuickLineFillRate } from './FillRateView';
 
 export type HomeNavTarget =
@@ -45,6 +50,7 @@ interface HomeDashboardProps {
   fpInventoryReport: InventoryReport | null;
   /** Always filtered strictly to Lubricants + All purchase types. */
   lubricantInventoryReport: InventoryReport | null;
+  parsedIssues: ParsedIssueReport | null;
   parsedOpenJobCards: ParsedOpenJobCards | null;
   vehicleReport: VehicleReport | null;
   fleetReport: FleetReport | null;
@@ -144,6 +150,7 @@ export function HomeDashboard({
   scrapReport,
   fpInventoryReport,
   lubricantInventoryReport,
+  parsedIssues,
   parsedOpenJobCards,
   vehicleReport,
   fleetReport,
@@ -286,6 +293,113 @@ export function HomeDashboard({
     [salesAnalytics.months]
   );
   const maxTrendAmt = Math.max(1, ...trendMonths.map((m) => m.totalAmt));
+
+  // Issue Report Spare Parts Sales (Excl. VAT) — synced with the selected month above.
+  // Lubricants (from Current Stock OR Issue Report group) are pulled out of FP & LP into their own bucket.
+  const issuePartsSales = useMemo(() => {
+    const empty = {
+      totalAmt: 0,
+      totalQty: 0,
+      lineCount: 0,
+      excludedTransfers: 0,
+      fp: { amt: 0, qty: 0, lines: 0 },
+      lp: { amt: 0, qty: 0, lines: 0 },
+      lube: { amt: 0, qty: 0, lines: 0, fpAmt: 0, lpAmt: 0, otherAmt: 0 },
+      other: { amt: 0, qty: 0, lines: 0 },
+      byIssueType: [] as { label: string; amt: number; qty: number; lines: number }[],
+    };
+    const rows = parsedIssues?.rawRows;
+    if (!rows || rows.length === 0) return null;
+
+    const lubricantCodeSet = new Set<string>();
+    if (lubricantInventoryReport) {
+      for (const p of lubricantInventoryReport.parts) {
+        if (p.normalizedCode) lubricantCodeSet.add(p.normalizedCode);
+      }
+    }
+
+    let totalAmt = 0;
+    let totalQty = 0;
+    let lineCount = 0;
+    let excludedTransfers = 0;
+    const fp = { amt: 0, qty: 0, lines: 0 };
+    const lp = { amt: 0, qty: 0, lines: 0 };
+    const lube = { amt: 0, qty: 0, lines: 0, fpAmt: 0, lpAmt: 0, otherAmt: 0 };
+    const other = { amt: 0, qty: 0, lines: 0 };
+    const issueTypeMap = new Map<string, { label: string; amt: number; qty: number; lines: number }>();
+
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (effectiveSalesKey !== 'ALL') {
+        if (!r.isoDate || r.isoDate.slice(0, 7) !== effectiveSalesKey) continue;
+      }
+      if (isStockTransferRow(r)) {
+        excludedTransfers += 1;
+        continue;
+      }
+      const amt = typeof r.amount === 'number' && Number.isFinite(r.amount) ? r.amount : 0;
+      const qty = typeof r.rawQty === 'number' && Number.isFinite(r.rawQty) ? r.rawQty : 0;
+
+      totalAmt += amt;
+      totalQty += qty;
+      lineCount += 1;
+
+      const pt = classifyPurchaseType(r.purchaseType);
+      const isLub =
+        isLubricantGroup(r.group || '') ||
+        (r.normalizedCode ? lubricantCodeSet.has(r.normalizedCode) : false);
+
+      if (isLub) {
+        lube.amt += amt;
+        lube.qty += qty;
+        lube.lines += 1;
+        if (pt === 'FP') lube.fpAmt += amt;
+        else if (pt === 'LP') lube.lpAmt += amt;
+        else lube.otherAmt += amt;
+      } else if (pt === 'FP') {
+        fp.amt += amt;
+        fp.qty += qty;
+        fp.lines += 1;
+      } else if (pt === 'LP') {
+        lp.amt += amt;
+        lp.qty += qty;
+        lp.lines += 1;
+      } else {
+        other.amt += amt;
+        other.qty += qty;
+        other.lines += 1;
+      }
+
+      const itLabel = (r.issueType || '').trim() || 'Unspecified';
+      const itKey = itLabel.toLowerCase();
+      const itEntry = issueTypeMap.get(itKey) ?? {
+        label: itLabel,
+        amt: 0,
+        qty: 0,
+        lines: 0,
+      };
+      itEntry.amt += amt;
+      itEntry.qty += qty;
+      itEntry.lines += 1;
+      issueTypeMap.set(itKey, itEntry);
+    }
+
+    if (lineCount === 0 && excludedTransfers === 0) return empty;
+
+    return {
+      totalAmt,
+      totalQty,
+      lineCount,
+      excludedTransfers,
+      fp,
+      lp,
+      lube,
+      other,
+      byIssueType: Array.from(issueTypeMap.values()).sort(
+        (a, b) => b.amt - a.amt || b.lines - a.lines
+      ),
+    };
+  }, [parsedIssues, effectiveSalesKey, lubricantInventoryReport]);
 
   // Build real, prioritized action queue so the user immediately knows what needs attention
   const actionQueue = useMemo<ActionQueueItem[]>(() => {
@@ -861,27 +975,32 @@ export function HomeDashboard({
                       <th className="text-right font-medium px-2.5 py-2.5">JCs</th>
                       <th className="text-right font-medium px-2.5 py-2.5">Labour</th>
                       <th className="text-right font-medium px-2.5 py-2.5">Spare</th>
-                      <th className="text-right font-medium px-3.5 py-2.5">Total</th>
+                      <th className="text-right font-medium px-2.5 py-2.5">Total</th>
+                      <th className="text-right font-medium px-3.5 py-2.5 whitespace-nowrap">Share %</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {serviceBreakdown.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                        <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
                           No job cards found for this period.
                         </td>
                       </tr>
                     ) : (
                       serviceBreakdown.map((row) => {
-                        const pct = Math.max(2, Math.round((row.totalAmt / maxServiceAmt) * 100));
+                        const barPct = Math.max(2, Math.round((row.totalAmt / maxServiceAmt) * 100));
+                        const sharePct =
+                          activeSalesBucket.totalAmt > 0
+                            ? (row.totalAmt / activeSalesBucket.totalAmt) * 100
+                            : 0;
                         return (
                           <tr key={row.label} className="hover:bg-slate-50">
-                            <td className="px-3.5 py-2.5 min-w-[150px]">
+                            <td className="px-3.5 py-2.5 min-w-[140px]">
                               <div className="font-medium text-slate-900">{row.label}</div>
                               <div className="mt-1 w-full h-1 bg-slate-100 rounded-full overflow-hidden">
                                 <div
                                   className="h-full bg-[#1e40af] rounded-full"
-                                  style={{ width: `${pct}%` }}
+                                  style={{ width: `${barPct}%` }}
                                 />
                               </div>
                             </td>
@@ -894,8 +1013,11 @@ export function HomeDashboard({
                             <td className="px-2.5 py-2.5 text-right font-mono tabular-nums text-slate-600 whitespace-nowrap">
                               {fmtBdt(row.spareAmt)}
                             </td>
-                            <td className="px-3.5 py-2.5 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                            <td className="px-2.5 py-2.5 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
                               {fmtBdt(row.totalAmt)}
+                            </td>
+                            <td className="px-3.5 py-2.5 text-right font-mono tabular-nums font-semibold text-[#1e40af] whitespace-nowrap">
+                              {sharePct.toFixed(1)}%
                             </td>
                           </tr>
                         );
@@ -949,6 +1071,256 @@ export function HomeDashboard({
               </div>
             </div>
           </div>
+        </section>
+      )}
+
+      {/* Issue Report Spare Parts Sales (Excl. VAT) — directly below Monthly Workshop Sales */}
+      {issuePartsSales && (
+        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                Issue Report Spare Parts Sales (Excl. VAT)
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {activeSalesBucket.label} · From Issue Report (VAT excluded
+                {issuePartsSales.excludedTransfers > 0
+                  ? ` · ${issuePartsSales.excludedTransfers} stock transfer rows excluded`
+                  : ''}
+                )
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('records')}
+              className="text-xs font-medium text-[#1e40af] hover:underline whitespace-nowrap self-start sm:self-auto cursor-pointer"
+            >
+              View Issue Records
+            </button>
+          </div>
+
+          {issuePartsSales.lineCount === 0 ? (
+            <div className="p-6 text-sm text-slate-500 text-center">
+              No Issue Report sales records found for {activeSalesBucket.label}.
+            </div>
+          ) : (
+            <div className="p-5 space-y-5">
+              {/* 5 Mini KPIs: Total Excl. VAT, FP Parts, LP Parts, Lubricants (FP+LP), vs Job Card Incl. VAT */}
+              <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
+                <div className="p-3.5 bg-slate-50 rounded-lg">
+                  <div className="text-xs text-slate-500">Total Sales (Excl. VAT)</div>
+                  <div className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
+                    {fmtBdt(issuePartsSales.totalAmt)}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                    {issuePartsSales.lineCount.toLocaleString('en-US')} lines ·{' '}
+                    {formatQty(issuePartsSales.totalQty)} qty
+                  </div>
+                </div>
+
+                <div className="p-3.5 bg-blue-50/60 border border-blue-100 rounded-lg">
+                  <div className="text-xs text-blue-800 font-medium">FP Items (Parts)</div>
+                  <div className="text-xl font-bold font-mono tabular-nums text-[#1e40af] mt-1">
+                    {fmtBdt(issuePartsSales.fp.amt)}
+                  </div>
+                  <div className="text-[11px] text-blue-700 mt-0.5 font-mono tabular-nums">
+                    {issuePartsSales.totalAmt > 0
+                      ? `${((issuePartsSales.fp.amt / issuePartsSales.totalAmt) * 100).toFixed(1)}% of sales`
+                      : '0.0%'}{' '}
+                    · {issuePartsSales.fp.lines} lines
+                  </div>
+                </div>
+
+                <div className="p-3.5 bg-teal-50/60 border border-teal-100 rounded-lg">
+                  <div className="text-xs text-teal-800 font-medium">LP Items (Parts)</div>
+                  <div className="text-xl font-bold font-mono tabular-nums text-[#0e7490] mt-1">
+                    {fmtBdt(issuePartsSales.lp.amt)}
+                  </div>
+                  <div className="text-[11px] text-teal-700 mt-0.5 font-mono tabular-nums">
+                    {issuePartsSales.totalAmt > 0
+                      ? `${((issuePartsSales.lp.amt / issuePartsSales.totalAmt) * 100).toFixed(1)}% of sales`
+                      : '0.0%'}{' '}
+                    · {issuePartsSales.lp.lines} lines
+                  </div>
+                </div>
+
+                <div className="p-3.5 bg-amber-50/70 border border-amber-200/80 rounded-lg">
+                  <div className="text-xs text-amber-900 font-medium">Lubricants (FP + LP)</div>
+                  <div className="text-xl font-bold font-mono tabular-nums text-amber-800 mt-1">
+                    {fmtBdt(issuePartsSales.lube.amt)}
+                  </div>
+                  <div className="text-[11px] text-amber-800 mt-0.5 font-mono tabular-nums">
+                    {issuePartsSales.totalAmt > 0
+                      ? `${((issuePartsSales.lube.amt / issuePartsSales.totalAmt) * 100).toFixed(1)}% of sales`
+                      : '0.0%'}{' '}
+                    · {issuePartsSales.lube.lines} lines
+                  </div>
+                </div>
+
+                <div className="col-span-2 lg:col-span-1 p-3.5 bg-slate-50 rounded-lg">
+                  <div className="text-xs text-slate-500">Job Card Spare (Incl. VAT)</div>
+                  <div className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
+                    {fmtBdt(activeSalesBucket.spareAmt)}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                    {activeSalesBucket.spareAmt > 0 && issuePartsSales.totalAmt > 0
+                      ? (() => {
+                          const diff = activeSalesBucket.spareAmt - issuePartsSales.totalAmt;
+                          const diffPct = (diff / issuePartsSales.totalAmt) * 100;
+                          return `Diff ${diff >= 0 ? '+' : ''}${fmtBdt(diff)} (${diffPct >= 0 ? '+' : ''}${diffPct.toFixed(1)}%)`;
+                        })()
+                      : 'From All Open JobCard'}
+                  </div>
+                </div>
+              </div>
+
+              {/* Two-Column Breakdown: Category (FP Parts / LP Parts / Lubricants) & Issue Type */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                {/* Left: By Category (Parts FP, Parts LP, Lubricants) */}
+                <div className="border border-slate-100 rounded-lg p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold text-slate-700">
+                      By Type (Excl. VAT)
+                    </h3>
+                    <span className="text-[11px] text-slate-500">
+                      Lubricants separated from FP & LP
+                    </span>
+                  </div>
+
+                  <div className="space-y-3">
+                    {[
+                      {
+                        label: 'FP Items (Parts)',
+                        amt: issuePartsSales.fp.amt,
+                        qty: issuePartsSales.fp.qty,
+                        lines: issuePartsSales.fp.lines,
+                        note: '',
+                        barClass: 'bg-[#1e40af]',
+                        pctClass: 'text-[#1e40af]',
+                      },
+                      {
+                        label: 'LP Items (Parts)',
+                        amt: issuePartsSales.lp.amt,
+                        qty: issuePartsSales.lp.qty,
+                        lines: issuePartsSales.lp.lines,
+                        note: '',
+                        barClass: 'bg-[#0e7490]',
+                        pctClass: 'text-[#0e7490]',
+                      },
+                      {
+                        label: 'Lubricants (FP + LP)',
+                        amt: issuePartsSales.lube.amt,
+                        qty: issuePartsSales.lube.qty,
+                        lines: issuePartsSales.lube.lines,
+                        note:
+                          issuePartsSales.lube.fpAmt > 0 || issuePartsSales.lube.lpAmt > 0
+                            ? `FP ${fmtBdt(issuePartsSales.lube.fpAmt)} · LP ${fmtBdt(issuePartsSales.lube.lpAmt)}`
+                            : '',
+                        barClass: 'bg-amber-500',
+                        pctClass: 'text-amber-700',
+                      },
+                      ...(issuePartsSales.other.lines > 0
+                        ? [
+                            {
+                              label: 'Other / Unassigned',
+                              amt: issuePartsSales.other.amt,
+                              qty: issuePartsSales.other.qty,
+                              lines: issuePartsSales.other.lines,
+                              note: '',
+                              barClass: 'bg-slate-400',
+                              pctClass: 'text-slate-600',
+                            },
+                          ]
+                        : []),
+                    ].map((row) => {
+                      const pct =
+                        issuePartsSales.totalAmt > 0
+                          ? (row.amt / issuePartsSales.totalAmt) * 100
+                          : 0;
+                      return (
+                        <div key={row.label} className="space-y-1">
+                          <div className="flex items-baseline justify-between gap-2 text-xs">
+                            <span className="font-medium text-slate-900">{row.label}</span>
+                            <div className="flex items-baseline gap-2.5 font-mono tabular-nums">
+                              <span className="font-semibold text-slate-900">
+                                {fmtBdt(row.amt)}
+                              </span>
+                              <span className={`font-bold w-12 text-right ${row.pctClass}`}>
+                                {pct.toFixed(1)}%
+                              </span>
+                            </div>
+                          </div>
+                          <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${row.barClass}`}
+                              style={{ width: `${Math.max(row.amt > 0 ? 2 : 0, Math.round(pct))}%` }}
+                            />
+                          </div>
+                          <div className="text-[11px] text-slate-500 font-mono tabular-nums">
+                            {row.lines.toLocaleString('en-US')} lines · {formatQty(row.qty)} qty
+                            {row.note ? ` · ${row.note}` : ''}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Right: By Issue Type */}
+                <div className="border border-slate-100 rounded-lg overflow-hidden">
+                  <div className="bg-slate-50 px-3.5 py-2.5 border-b border-slate-100 text-xs font-semibold text-slate-700">
+                    By Issue Type (Excl. VAT)
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead className="bg-white text-slate-500 border-b border-slate-100">
+                        <tr>
+                          <th className="text-left font-medium px-3.5 py-2">Issue Type</th>
+                          <th className="text-right font-medium px-2.5 py-2">Lines</th>
+                          <th className="text-right font-medium px-2.5 py-2">Amount</th>
+                          <th className="text-right font-medium px-3.5 py-2 whitespace-nowrap">
+                            Share %
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {issuePartsSales.byIssueType.map((row) => {
+                          const sharePct =
+                            issuePartsSales.totalAmt > 0
+                              ? (row.amt / issuePartsSales.totalAmt) * 100
+                              : 0;
+                          return (
+                            <tr key={row.label} className="hover:bg-slate-50">
+                              <td className="px-3.5 py-2 min-w-[130px]">
+                                <div className="font-medium text-slate-900">{row.label}</div>
+                                <div className="mt-1 w-full h-1 bg-slate-100 rounded-full overflow-hidden">
+                                  <div
+                                    className="h-full bg-[#1e40af] rounded-full"
+                                    style={{
+                                      width: `${Math.max(row.amt > 0 ? 2 : 0, Math.round(sharePct))}%`,
+                                    }}
+                                  />
+                                </div>
+                              </td>
+                              <td className="px-2.5 py-2 text-right font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                                {row.lines}
+                              </td>
+                              <td className="px-2.5 py-2 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                                {fmtBdt(row.amt)}
+                              </td>
+                              <td className="px-3.5 py-2 text-right font-mono tabular-nums font-semibold text-[#1e40af] whitespace-nowrap">
+                                {sharePct.toFixed(1)}%
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </section>
       )}
 

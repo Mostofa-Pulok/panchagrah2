@@ -83,6 +83,10 @@ import {
   parseGrvReceiptTab,
   type ParsedGrvReceipt,
 } from './utils/grvEngine';
+import {
+  parseAlternativeCodeTab,
+  type ParsedAlternativeCode,
+} from './utils/estimateEngine';
 import { FloatingChatWidget } from './components/FloatingChatWidget';
 import { SignedOutScreen } from './components/SignedOutScreen';
 import { DeclarationTable } from './components/DeclarationTable';
@@ -93,6 +97,7 @@ import { ItemCatalogView } from './components/ItemCatalogView';
 import { SheetSetupPanel } from './components/SheetSetupPanel';
 import { InventoryDashboard } from './components/InventoryDashboard';
 import { GrvDashboard } from './components/GrvDashboard';
+import { EstimateDashboard } from './components/EstimateDashboard';
 import { VehicleInfoDashboard } from './components/VehicleInfoDashboard';
 import { ServicingDashboard } from './components/ServicingDashboard';
 import { SalesGoodwillView } from './components/SalesGoodwillView';
@@ -118,6 +123,7 @@ type ActiveTab =
   | 'salesgoodwill'
   | 'inventory'
   | 'grv'
+  | 'estimate'
   | 'vehicles'
   | 'servicing'
   | 'records'
@@ -132,6 +138,7 @@ const NAV_ITEMS: { id: ActiveTab; label: string }[] = [
   { id: 'salesgoodwill', label: 'Sales GoodWill' },
   { id: 'inventory', label: 'Inventory' },
   { id: 'grv', label: 'GRV' },
+  { id: 'estimate', label: 'Estimate' },
   { id: 'vehicles', label: 'Vehicle Info' },
   { id: 'servicing', label: 'Servicing' },
 ];
@@ -210,6 +217,7 @@ export default function App() {
   const [parsedFleet, setParsedFleet] = useState<ParsedFleetCustomers | null>(null);
   const [parsedRevenue, setParsedRevenue] = useState<ParsedRevenueReport | null>(null);
   const [parsedGrv, setParsedGrv] = useState<ParsedGrvReceipt | null>(null);
+  const [parsedAlternativeCode, setParsedAlternativeCode] = useState<ParsedAlternativeCode | null>(null);
   const [modelGroups, setModelGroups] = useState<GoodwillModelGroupEntry[]>([]);
 
   // Local Servicing Kits & drafts (no Firestore)
@@ -299,6 +307,10 @@ export default function App() {
       const fleetCustomerTab = resolveTab(preferred?.fleetCustomerTab, detected.fleetCustomerTab);
       const revenueReportTab = resolveTab(preferred?.revenueReportTab, detected.revenueReportTab);
       const grvReceiptTab = resolveTab(preferred?.grvReceiptTab, detected.grvReceiptTab);
+      const alternativeCodeTab = resolveTab(
+        preferred?.alternativeCodeTab,
+        detected.alternativeCodeTab
+      );
 
       const issueRows = issueTab ? payload.tabs[issueTab] ?? [] : [];
       const itemRows = itemTab ? payload.tabs[itemTab] ?? [] : [];
@@ -308,6 +320,7 @@ export default function App() {
       const fleetRows = fleetCustomerTab ? payload.tabs[fleetCustomerTab] ?? null : null;
       const revenueRows = revenueReportTab ? payload.tabs[revenueReportTab] ?? null : null;
       const grvRows = grvReceiptTab ? payload.tabs[grvReceiptTab] ?? null : null;
+      const altCodeRows = alternativeCodeTab ? payload.tabs[alternativeCodeTab] ?? null : null;
 
       const nextParsedIssues = issueTab ? parseIssueReportTab(issueRows, issueTab) : null;
       const nextParsedItems = itemTab ? parseItemListTab(itemRows, itemTab) : null;
@@ -335,6 +348,15 @@ export default function App() {
         grvRows && grvReceiptTab
           ? parseGrvReceiptTab(grvRows, grvReceiptTab)
           : null;
+      const nextParsedAltCode =
+        altCodeRows && alternativeCodeTab
+          ? parseAlternativeCodeTab(
+              altCodeRows,
+              alternativeCodeTab,
+              nextParsedCurrentStock,
+              nextParsedIssues
+            )
+          : null;
 
       setMetadata(payload.metadata);
       setParsedIssues(nextParsedIssues);
@@ -345,6 +367,7 @@ export default function App() {
       setParsedFleet(nextParsedFleet);
       setParsedRevenue(nextParsedRevenue);
       setParsedGrv(nextParsedGrv);
+      setParsedAlternativeCode(nextParsedAltCode);
       setModelGroups(extractModelGroupMappings(nextParsedAceMapping));
       setLastSyncedAt(payload.fetchedAt ? new Date(payload.fetchedAt) : new Date());
 
@@ -361,6 +384,7 @@ export default function App() {
         fleetCustomerTab,
         revenueReportTab,
         grvReceiptTab,
+        alternativeCodeTab,
       }));
     },
     []
@@ -580,6 +604,7 @@ export default function App() {
     setParsedFleet(null);
     setParsedRevenue(null);
     setParsedGrv(null);
+    setParsedAlternativeCode(null);
     setModelGroups([]);
     setLastSyncedAt(null);
     setSheetError(null);
@@ -603,6 +628,7 @@ export default function App() {
       fleetCustomerTab: '',
       revenueReportTab: '',
       grvReceiptTab: '',
+      alternativeCodeTab: '',
     }));
     setActiveTab('setup');
   };
@@ -1031,8 +1057,10 @@ export default function App() {
           activeTab !== 'salesgoodwill' &&
           activeTab !== 'inventory' &&
           activeTab !== 'grv' &&
+          activeTab !== 'estimate' &&
           activeTab !== 'vehicles' &&
-          activeTab !== 'servicing' && (
+          activeTab !== 'servicing' &&
+          activeTab !== 'records' && (
             <section className="no-print bg-white border border-slate-200 rounded-xl p-4 sm:px-5 sm:py-4">
               <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
                 <div className="space-y-2">
@@ -1181,6 +1209,7 @@ export default function App() {
             scrapReport={report}
             fpInventoryReport={homeFpInventoryReport}
             lubricantInventoryReport={homeLubricantInventoryReport}
+            parsedIssues={parsedIssues}
             parsedOpenJobCards={parsedOpenJobCards}
             vehicleReport={vehicleReport}
             fleetReport={fleetReport}
@@ -1215,6 +1244,7 @@ export default function App() {
             currentStockHeaderStatus={parsedCurrentStock?.headerStatus ?? null}
             revenueHeaderStatus={parsedRevenue?.headerStatus ?? null}
             grvHeaderStatus={parsedGrv?.headerStatus ?? null}
+            alternativeCodeHeaderStatus={parsedAlternativeCode?.headerStatus ?? null}
             currentStockMeta={
               parsedCurrentStock
                 ? {
@@ -1257,6 +1287,17 @@ export default function App() {
             parsedCurrentStock={parsedCurrentStock}
             parsedIssues={parsedIssues}
             isLoading={isLoadingSheet}
+            onOpenSetup={() => setActiveTab('setup')}
+          />
+        )}
+
+        {/* Vehicle Repair Estimate Builder View */}
+        {activeTab === 'estimate' && (
+          <EstimateDashboard
+            parsedAlternativeCode={parsedAlternativeCode}
+            parsedCurrentStock={parsedCurrentStock}
+            parsedIssues={parsedIssues}
+            parsedOpenJobCards={parsedOpenJobCards}
             onOpenSetup={() => setActiveTab('setup')}
           />
         )}
@@ -1320,8 +1361,10 @@ export default function App() {
           activeTab !== 'salesgoodwill' &&
           activeTab !== 'inventory' &&
           activeTab !== 'grv' &&
+          activeTab !== 'estimate' &&
           activeTab !== 'vehicles' &&
           activeTab !== 'servicing' &&
+          activeTab !== 'records' &&
           !hasSheetData &&
           !isLoadingSheet && (
             <section className="bg-white border border-slate-200 rounded-xl p-8 text-center">
@@ -1346,8 +1389,10 @@ export default function App() {
           activeTab !== 'setup' &&
           activeTab !== 'salesgoodwill' &&
           activeTab !== 'grv' &&
+          activeTab !== 'estimate' &&
           activeTab !== 'vehicles' &&
           activeTab !== 'servicing' &&
+          activeTab !== 'records' &&
           isLoadingSheet &&
           !hasSheetData && (
             <div className="space-y-4 animate-pulse">
@@ -1462,16 +1507,19 @@ export default function App() {
           </div>
         )}
 
-        {/* Issue Records View */}
-        {activeTab === 'records' && report && (
+        {/* Issue Report & Records View */}
+        {activeTab === 'records' && (
           <IssueRecordsView
-            records={report.matchedIssues}
+            parsedIssues={parsedIssues}
+            parsedCurrentStock={parsedCurrentStock}
+            matchedIssues={report?.matchedIssues}
             itemFilter={recordItemFilter}
             bucketFilter={recordBucketFilter}
             aceFilter={recordAceFilter}
             onChangeItemFilter={setRecordItemFilter}
             onChangeBucketFilter={setRecordBucketFilter}
             onChangeAceFilter={setRecordAceFilter}
+            onOpenSetup={() => setActiveTab('setup')}
           />
         )}
 

@@ -735,3 +735,89 @@
     background: #ffffff !important;
   }
 }
+
+/* Dedicated A4 Portrait Fit-to-Width print styling for Workshop Estimate / Quotation */
+@page estimate-portrait {
+  size: A4 portrait;
+  margin: 7mm 6mm;
+}
+
+.estimate-print-table {
+  border-collapse: collapse;
+  width: 100%;
+  table-layout: fixed;
+}
+
+.estimate-print-table th,
+.estimate-print-table td {
+  border: 1px solid #000000;
+  color: #000000;
+  vertical-align: middle;
+}
+
+.estimate-print-box {
+  border: 1.5px solid #000000;
+}
+
+@media print {
+  .estimate-print-sheet {
+    page: estimate-portrait;
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-size: 7.4pt !important;
+    line-height: 1.2 !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .estimate-print-block {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .estimate-print-table {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    table-layout: fixed !important;
+    font-size: 6.8pt !important;
+    line-height: 1.18 !important;
+  }
+
+  .estimate-print-table th,
+  .estimate-print-table td {
+    border: 1px solid #000000 !important;
+    color: #000000 !important;
+    background: #ffffff !important;
+    padding: 2.5px 2px !important;
+    overflow-wrap: break-word !important;
+    word-break: normal !important;
+  }
+
+  .estimate-print-table th {
+    font-size: 6.3pt !important;
+    line-height: 1.15 !important;
+  }
+
+  .estimate-print-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .estimate-print-table thead {
+    display: table-header-group;
+  }
+
+  .estimate-print-box {
+    border: 1.5px solid #000000 !important;
+  }
+}
+

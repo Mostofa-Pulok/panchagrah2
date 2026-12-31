@@ -390,6 +390,7 @@ export function detectDefaultTabs(sheetNames: string[]): {
   fleetCustomerTab: string;
   revenueReportTab: string;
   grvReceiptTab: string;
+  alternativeCodeTab: string;
 } {
   const findBest = (patterns: RegExp[]): string => {
     for (const pattern of patterns) {
@@ -498,6 +499,21 @@ export function detectDefaultTabs(sheetNames: string[]): {
     );
   });
 
+  if (grvReceiptMatch) {
+    usedTabs.add(grvReceiptMatch);
+  }
+
+  const alternativeCodeMatch = sheetNames.find((name) => {
+    if (usedTabs.has(name)) return false;
+    const trimmed = name.trim();
+    return (
+      /^alternative\s*codes?$/i.test(trimmed) ||
+      /alternative\s*code/i.test(trimmed) ||
+      /^alternate\s*codes?$/i.test(trimmed) ||
+      /alt(?:ernat(?:ive|e))?\s*code/i.test(trimmed)
+    );
+  });
+
   return {
     issueReportTab,
     itemListTab,
@@ -507,6 +523,7 @@ export function detectDefaultTabs(sheetNames: string[]): {
     fleetCustomerTab: fleetCustomerMatch ?? '',
     revenueReportTab: revenueReportMatch ?? '',
     grvReceiptTab: grvReceiptMatch ?? '',
+    alternativeCodeTab: alternativeCodeMatch ?? '',
   };
 }
 

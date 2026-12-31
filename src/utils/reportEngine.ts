@@ -58,6 +58,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fleetCustomerTab: '',
   revenueReportTab: '',
   grvReceiptTab: '',
+  alternativeCodeTab: '',
   workshopName: 'PTS Panchagrah',
   multiplyOilByPackSize: true,
   startDate: '2026-11-20',

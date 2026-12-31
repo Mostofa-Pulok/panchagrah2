@@ -23,6 +23,7 @@ interface SheetSetupPanelProps {
   currentStockHeaderStatus: HeaderMatchStatus | null;
   revenueHeaderStatus?: HeaderMatchStatus | null;
   grvHeaderStatus?: HeaderMatchStatus | null;
+  alternativeCodeHeaderStatus?: HeaderMatchStatus | null;
   currentStockMeta?: { stockUpdatedAt: string; warehouseUpdatedAt: string } | null;
   lookupDiagnostics: ComputedReport['lookupDiagnostics'] | null;
   isLoading: boolean;
@@ -43,6 +44,7 @@ export function SheetSetupPanel({
   currentStockHeaderStatus,
   revenueHeaderStatus,
   grvHeaderStatus,
+  alternativeCodeHeaderStatus,
   currentStockMeta,
   lookupDiagnostics,
   isLoading,
@@ -62,6 +64,7 @@ export function SheetSetupPanel({
   const [fleetCustomerTab, setFleetCustomerTab] = useState(settings.fleetCustomerTab ?? '');
   const [revenueReportTab, setRevenueReportTab] = useState(settings.revenueReportTab ?? '');
   const [grvReceiptTab, setGrvReceiptTab] = useState(settings.grvReceiptTab ?? '');
+  const [alternativeCodeTab, setAlternativeCodeTab] = useState(settings.alternativeCodeTab ?? '');
   const [localError, setLocalError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -78,6 +81,7 @@ export function SheetSetupPanel({
     setFleetCustomerTab(settings.fleetCustomerTab ?? '');
     setRevenueReportTab(settings.revenueReportTab ?? '');
     setGrvReceiptTab(settings.grvReceiptTab ?? '');
+    setAlternativeCodeTab(settings.alternativeCodeTab ?? '');
   }, [settings]);
 
   const handleLoadSheet = async (e: React.FormEvent) => {
@@ -104,6 +108,7 @@ export function SheetSetupPanel({
       fleetCustomerTab,
       revenueReportTab,
       grvReceiptTab,
+      alternativeCodeTab,
       workshopName: workshopName.trim() || 'PTS Panchagrah',
     });
   };
@@ -410,6 +415,33 @@ export function SheetSetupPanel({
 
               <div>
                 <label
+                  htmlFor="alternative-code-tab-select"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  Alternative Code Tab (Estimate Prices)
+                  {alternativeCodeHeaderStatus && (
+                    <span className="ml-1.5 font-mono text-[11px] font-normal text-slate-500">
+                      · {alternativeCodeHeaderStatus.rowCount} rows
+                    </span>
+                  )}
+                </label>
+                <select
+                  id="alternative-code-tab-select"
+                  value={alternativeCodeTab}
+                  onChange={(e) => setAlternativeCodeTab(e.target.value)}
+                  className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
+                >
+                  <option value="">None (fallback to Current Stock)</option>
+                  {metadata.sheetNames.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
                   htmlFor="workshop-name-input"
                   className="block text-xs font-medium text-slate-700 mb-1.5"
                 >
@@ -563,6 +595,7 @@ export function SheetSetupPanel({
               { label: 'ACE or Non ACE', status: aceMappingHeaderStatus },
               { label: 'Current Stock', status: currentStockHeaderStatus },
               { label: 'Revenue Report', status: revenueHeaderStatus },
+              { label: 'Alternative Code', status: alternativeCodeHeaderStatus },
             ].map(({ label, status }) =>
               status ? (
                 <div key={label} className="space-y-2">
