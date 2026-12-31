@@ -209,15 +209,6 @@
 @page goodwill-portrait {
   size: A4 portrait;
   margin: 0.7in 0.35in 0in 0.35in;
-
-  @bottom-right {
-    content: "Page " counter(page) " of " counter(pages);
-    font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 7.5pt;
-    color: #000000;
-    vertical-align: top;
-    padding-top: 6px;
-  }
 }
 
 .goodwill-print-table {
@@ -249,9 +240,21 @@
   }
 
   .goodwill-print-page {
-    display: block !important;
+    display: flex !important;
+    flex-direction: column !important;
     width: 100% !important;
+    min-height: 10.6in !important;
+    padding-bottom: 0.25in !important;
     box-sizing: border-box !important;
+  }
+
+  .goodwill-print-page-footer {
+    margin-top: auto !important;
+    padding-top: 8px !important;
+    text-align: right !important;
+    font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace !important;
+    font-size: 7.5pt !important;
+    color: #000000 !important;
   }
 
   .goodwill-print-header {

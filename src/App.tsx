@@ -160,6 +160,62 @@ const FOOTER_NAV_ITEMS: { id: ActiveTab; label: string }[] = [
   { id: 'setup', label: 'Sheet Setup' },
 ];
 
+const TAB_TO_PATH: Record<ActiveTab, string> = {
+  home: '/',
+  itemsearch: '/ItemSearch',
+  dashboard: '/ScrapCount',
+  salesgoodwill: '/SalesGoodWill',
+  inventory: '/Inventory',
+  grv: '/GRV',
+  estimate: '/Estimate',
+  vehicles: '/VehicleInfo',
+  servicing: '/Servicing',
+  records: '/Records',
+  jobcards: '/JobCards',
+  catalog: '/ItemCodes',
+  setup: '/SheetSetup',
+};
+
+function resolveTabFromPath(pathname: string): ActiveTab {
+  const clean = pathname.replace(/\/+$/, '').toLowerCase() || '/';
+  const compact = clean.replace(/[^a-z0-9/]/g, '');
+  switch (compact) {
+    case '/':
+    case '/home':
+      return 'home';
+    case '/itemsearch':
+      return 'itemsearch';
+    case '/scrapcount':
+    case '/dashboard':
+      return 'dashboard';
+    case '/salesgoodwill':
+      return 'salesgoodwill';
+    case '/inventory':
+      return 'inventory';
+    case '/grv':
+      return 'grv';
+    case '/estimate':
+      return 'estimate';
+    case '/vehicleinfo':
+    case '/vehicles':
+      return 'vehicles';
+    case '/servicing':
+      return 'servicing';
+    case '/records':
+      return 'records';
+    case '/jobcards':
+      return 'jobcards';
+    case '/itemcodes':
+    case '/catalog':
+      return 'catalog';
+    case '/sheetsetup':
+    case '/setup':
+      return 'setup';
+    default:
+      return 'home';
+  }
+}
+
 export default function App() {
   // Initial settings (prefer ?api= share link, then Vercel VITE_APPS_SCRIPT_URL, then localStorage)
   const [settings, setSettings] = useState<AppSettings>(() => {
@@ -176,7 +232,38 @@ export default function App() {
   const [inventorySettings, setInventorySettings] = useState<InventorySettings>(() =>
     loadInventorySettings()
   );
-  const [activeTab, setActiveTab] = useState<ActiveTab>('home');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() =>
+    typeof window !== 'undefined' ? resolveTabFromPath(window.location.pathname) : 'home'
+  );
+  const isPopStateRef = useRef(false);
+
+  // Keep browser address bar synced with active tab (preserving query/hash like ?api=...)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (isPopStateRef.current) {
+      isPopStateRef.current = false;
+      return;
+    }
+    const targetPath = TAB_TO_PATH[activeTab];
+    const currentPath = window.location.pathname || '/';
+    if (currentPath !== targetPath) {
+      const nextUrl = `${targetPath}${window.location.search}${window.location.hash}`;
+      window.history.pushState({ tab: activeTab }, '', nextUrl);
+    }
+  }, [activeTab]);
+
+  // Support browser Back / Forward buttons
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      const nextTab = resolveTabFromPath(window.location.pathname);
+      isPopStateRef.current = true;
+      setActiveTab(nextTab);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
   const mobileNavRef = useRef<HTMLElement | null>(null);
   const activeNavIndex = NAV_ITEMS.findIndex((item) => item.id === activeTab);
   const tabSwipeHandlers = useHorizontalTabSwipe(activeNavIndex, NAV_ITEMS.length, (nextIdx) => {

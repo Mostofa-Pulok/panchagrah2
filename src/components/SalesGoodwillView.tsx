@@ -925,6 +925,10 @@ export function SalesGoodwillView({
                         </tbody>
                       </table>
                     </div>
+
+                    <div className="goodwill-print-page-footer">
+                      Page {chunkIdx + 1} of {printChunks.length}
+                    </div>
                   </div>
                 );
               })}
