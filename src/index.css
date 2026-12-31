@@ -209,15 +209,6 @@
 @page goodwill-portrait {
   size: A4 portrait;
   margin: 0.7in 0.35in 0.5in 0.35in;
-
-  @bottom-right {
-    content: "Page " counter(page) " of " counter(pages);
-    font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 7.5pt;
-    color: #000000;
-    vertical-align: top;
-    padding-top: 6px;
-  }
 }
 
 .goodwill-print-table {
