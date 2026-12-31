@@ -633,55 +633,56 @@ export function ItemSearchDashboard({
       <div className="space-y-2.5 sm:space-y-5">
         {/* Vibrant Focal Search Console */}
         <section className="rounded-xl sm:rounded-2xl bg-gradient-to-br from-[#0f2964] via-[#1d4ed8] to-[#0e7490] p-3 sm:p-6 text-white shadow-sm">
-          <div className="flex items-start sm:items-end justify-between gap-2 mb-2 sm:mb-4">
-            <div className="min-w-0">
-              <h1 className="text-base sm:text-2xl font-bold tracking-tight leading-tight">
-                Item Search
-              </h1>
-              <p className="hidden sm:block text-xs sm:text-sm text-blue-100 mt-0.5">
-                Search separately by <span className="text-white font-medium">Item Code</span> (first,
-                middle, or last digits like <span className="font-mono text-white">2527 0145</span>)
-                and <span className="text-white font-medium">Description</span> — or use both together.
-              </p>
-            </div>
-            <div className="flex flex-col items-end gap-1 shrink-0">
-              <div
-                role="group"
-                aria-label="Select stock source tab"
-                className="inline-flex items-center bg-white/15 backdrop-blur-sm p-0.5 rounded-lg"
-              >
-                {(
-                  [
-                    { id: 'current', label: currentStockTabName || 'Current Stock' },
-                    { id: 'tongi', label: tongiStockTabName || 'Tongi_Stock' },
-                  ] as { id: StockSourceKey; label: string }[]
-                ).map((opt) => {
-                  const active = stockSource === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => handleSwitchStockSource(opt.id)}
-                      className={`px-2 sm:px-2.5 py-0.5 sm:py-1 text-[10.5px] sm:text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                        active
-                          ? 'bg-white text-[#0f2964] shadow-sm'
-                          : 'text-blue-50 hover:text-white hover:bg-white/10'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
+          <div className="mb-2 sm:mb-4 space-y-1 sm:space-y-0">
+            <div className="flex items-center sm:items-end justify-between gap-2">
+              <div className="min-w-0">
+                <h1 className="text-base sm:text-2xl font-bold tracking-tight leading-tight">
+                  Item Search
+                </h1>
+                <p className="hidden sm:block text-xs sm:text-sm text-blue-100 mt-0.5">
+                  Search separately by <span className="text-white font-medium">Item Code</span> (first,
+                  middle, or last digits like <span className="font-mono text-white">2527 0145</span>)
+                  and <span className="text-white font-medium">Description</span> — or use both together.
+                </p>
               </div>
-              <div className="text-[10.5px] sm:text-xs text-blue-100 font-mono tabular-nums whitespace-nowrap">
-                <span className="sm:hidden">
-                  {(activeStock?.entries.length ?? 0).toLocaleString('en-US')} SKUs
-                </span>
-                <span className="hidden sm:inline">
+              <div className="flex flex-col items-end gap-1 shrink-0">
+                <div
+                  role="group"
+                  aria-label="Select stock source tab"
+                  className="inline-flex items-center bg-white/15 backdrop-blur-sm p-0.5 rounded-lg"
+                >
+                  {(
+                    [
+                      { id: 'current', label: currentStockTabName || 'Current Stock' },
+                      { id: 'tongi', label: tongiStockTabName || 'Tongi_Stock' },
+                    ] as { id: StockSourceKey; label: string }[]
+                  ).map((opt) => {
+                    const active = stockSource === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => handleSwitchStockSource(opt.id)}
+                        className={`px-2 sm:px-2.5 py-0.5 sm:py-1 text-[10.5px] sm:text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                          active
+                            ? 'bg-white text-[#0f2964] shadow-sm'
+                            : 'text-blue-50 hover:text-white hover:bg-white/10'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="hidden sm:block text-xs text-blue-100 font-mono tabular-nums whitespace-nowrap">
                   {(activeStock?.entries.length ?? 0).toLocaleString('en-US')} total SKUs
                   {activeStock?.stockUpdatedAt ? ` · ${activeStock.stockUpdatedAt}` : ''}
-                </span>
+                </div>
               </div>
+            </div>
+            <div className="sm:hidden text-right text-[10.5px] text-blue-100 font-mono tabular-nums truncate">
+              {(activeStock?.entries.length ?? 0).toLocaleString('en-US')} SKUs
+              {activeStock?.stockUpdatedAt ? ` · ${activeStock.stockUpdatedAt}` : ''}
             </div>
           </div>
 
