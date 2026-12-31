@@ -46,15 +46,85 @@ interface SalesGoodwillViewProps {
 }
 
 const BRANCH_STORAGE_KEY = 'nitol_goodwill_branch_name_v1';
-const ROWS_PER_PRINT_PAGE = 22;
+const PRINT_PAGE_BODY_BUDGET_PX = 810;
+const GRAND_TOTAL_HEIGHT_PX = 28;
 
-function chunkArray<T>(items: T[], size: number): T[][] {
-  if (items.length === 0) return [[]];
-  const chunks: T[][] = [];
-  for (let i = 0; i < items.length; i += size) {
-    chunks.push(items.slice(i, i + size));
+function estimateWrappedLines(text: string, charsPerLine: number): number {
+  const cleaned = (text || '').trim();
+  if (!cleaned) return 1;
+  const words = cleaned.split(/\s+/);
+  let lines = 1;
+  let lineLen = 0;
+  for (const w of words) {
+    if (lineLen === 0) {
+      if (w.length > charsPerLine) {
+        lines += Math.floor((w.length - 1) / charsPerLine);
+        lineLen = w.length % charsPerLine || charsPerLine;
+      } else {
+        lineLen = w.length;
+      }
+    } else if (lineLen + 1 + w.length <= charsPerLine) {
+      lineLen += 1 + w.length;
+    } else {
+      lines += 1;
+      if (w.length > charsPerLine) {
+        lines += Math.floor((w.length - 1) / charsPerLine);
+        lineLen = w.length % charsPerLine || charsPerLine;
+      } else {
+        lineLen = w.length;
+      }
+    }
   }
-  return chunks;
+  return lines;
+}
+
+function estimateGoodwillRowHeight(row: {
+  customerName: string;
+  model: string;
+  vehRegNo: string;
+}): number {
+  const custLines = estimateWrappedLines(row.customerName, 22);
+  const modelLines = estimateWrappedLines(row.model, 18);
+  const regLines = estimateWrappedLines(row.vehRegNo, 16);
+  const maxLines = Math.max(1, custLines, modelLines, regLines);
+  return 8.5 + maxLines * 11.4;
+}
+
+function paginateGoodwillRows<
+  T extends { customerName: string; model: string; vehRegNo: string },
+>(items: T[]): { rows: T[]; startSl: number }[] {
+  if (items.length === 0) return [{ rows: [], startSl: 0 }];
+
+  const pages: { rows: T[]; startSl: number }[] = [];
+  let currentRows: T[] = [];
+  let currentStartSl = 0;
+  let usedHeight = 0;
+
+  for (let i = 0; i < items.length; i++) {
+    const row = items[i];
+    const rowH = estimateGoodwillRowHeight(row);
+    const isLastItem = i === items.length - 1;
+    const neededForGrandTotal = isLastItem ? GRAND_TOTAL_HEIGHT_PX : 0;
+
+    if (
+      currentRows.length > 0 &&
+      usedHeight + rowH + neededForGrandTotal > PRINT_PAGE_BODY_BUDGET_PX
+    ) {
+      pages.push({ rows: currentRows, startSl: currentStartSl });
+      currentRows = [row];
+      currentStartSl = i;
+      usedHeight = rowH;
+    } else {
+      currentRows.push(row);
+      usedHeight += rowH;
+    }
+  }
+
+  if (currentRows.length > 0) {
+    pages.push({ rows: currentRows, startSl: currentStartSl });
+  }
+
+  return pages;
 }
 
 function getDefaultPreviousMonth(): string {
@@ -588,7 +658,7 @@ export function SalesGoodwillView({
       {visibleGroups.map((group, sheetIdx) => {
         const displayRows = group.rows;
         const rowSpanCount = Math.max(displayRows.length, 1);
-        const printChunks = chunkArray(displayRows, ROWS_PER_PRINT_PAGE);
+        const printChunks = paginateGoodwillRows(displayRows);
         const isSkippedForPrint = printingGroup !== null && printingGroup !== group.def.key;
         const shouldBreakBefore = printingGroup === null && sheetIdx > 0;
 
@@ -651,7 +721,9 @@ export function SalesGoodwillView({
                 Total Bill Amount
               </th>
               <th className="px-2 py-2.5 font-bold text-center w-28 leading-tight">
-                Customer Paid/Warranty Claim
+                Customer Paid/
+                <br />
+                Warranty Claim
               </th>
               <th className="px-2 py-2.5 font-bold text-center w-24 leading-tight">
                 Claim Amount
@@ -821,8 +893,9 @@ export function SalesGoodwillView({
 
             {/* Print-only paginated view: repeats exact title block & centered Branch Name on every page */}
             <div className="hidden print:block">
-              {printChunks.map((chunk, chunkIdx) => {
-                const startSl = chunkIdx * ROWS_PER_PRINT_PAGE;
+              {printChunks.map((page, chunkIdx) => {
+                const chunk = page.rows;
+                const startSl = page.startSl;
                 const isLastChunk = chunkIdx === printChunks.length - 1;
                 const chunkRowSpan = Math.max(chunk.length, 1);
 
