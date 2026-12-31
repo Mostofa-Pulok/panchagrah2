@@ -510,17 +510,6 @@ export function GrvDashboard({
                 <Printer className="w-4 h-4" aria-hidden="true" />
                 Print Selected{selectedVisibleCount > 0 ? ` (${selectedVisibleCount})` : ''}
               </button>
-
-              {purchaseTypeFilter === 'LP' && (
-                <button
-                  type="button"
-                  onClick={handleOpenTopSheet}
-                  className="inline-flex items-center gap-1.5 h-9 px-3.5 text-xs sm:text-sm font-medium text-[#0e7490] bg-cyan-50 border border-cyan-200 rounded-lg hover:bg-cyan-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
-                  GRV Top Sheet
-                </button>
-              )}
             </div>
           </div>
 
@@ -820,7 +809,17 @@ export function GrvDashboard({
               )}
             </div>
 
-            <div className="flex items-center gap-3 text-slate-500">
+            <div className="flex flex-wrap items-center gap-3 text-slate-500">
+              {(purchaseTypeFilter === 'LP' || sourceTab === 'local_vendor') && (
+                <button
+                  type="button"
+                  onClick={handleOpenTopSheet}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-[#0e7490] bg-cyan-50 border border-cyan-200 rounded-md hover:bg-cyan-100 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+                  GRV Top Sheet{selectedVisibleCount > 0 ? ` (${selectedVisibleCount})` : ''}
+                </button>
+              )}
               {filteredDocuments.length > 0 && (
                 <>
                   <button

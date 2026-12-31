@@ -106,9 +106,23 @@
   }
 
   html,
-  body {
+  body,
+  #root,
+  #root > div {
     background: #ffffff !important;
     color: #000000 !important;
+    min-height: 0 !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  #root > div {
+    display: block !important;
+  }
+
+  html,
+  body {
     font-size: 11px;
   }
 
@@ -117,6 +131,8 @@
     margin: 0 !important;
     max-width: 100% !important;
     width: 100% !important;
+    min-height: 0 !important;
+    height: auto !important;
   }
 
   .no-print {
@@ -796,10 +812,14 @@
     display: block !important;
     width: 100% !important;
     max-width: 100% !important;
+    min-height: 0 !important;
+    height: auto !important;
     margin: 0 !important;
     padding: 0 !important;
     background: #ffffff !important;
     color: #000000 !important;
+    break-after: avoid;
+    page-break-after: avoid;
   }
 
   .grv-print-block {
@@ -840,10 +860,14 @@
     display: block !important;
     width: 100% !important;
     max-width: 100% !important;
+    min-height: 0 !important;
+    height: auto !important;
     margin: 0 !important;
     padding: 0 !important;
     background: #ffffff !important;
     color: #000000 !important;
+    break-after: avoid;
+    page-break-after: avoid;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }

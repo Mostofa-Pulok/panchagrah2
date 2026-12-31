@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Printer, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Calendar, ChevronLeft, ChevronRight, Printer, X } from 'lucide-react';
 import type { GrvDocument } from '../utils/grvEngine';
 
 export interface TopSheetRowDraft {
@@ -150,10 +150,7 @@ export function buildInitialTopSheetRows(
   return sorted.map((doc) => {
     const grvDate = formatGrvShortDate(doc.isoDate, doc.rawDate || '');
     const bill = deriveBillFromGrvTotal(getDocTotal(doc));
-    const voucher =
-      (doc.source.refNo || '').trim() ||
-      (doc.dcNo && doc.dcNo.trim().toUpperCase() !== 'N/A' ? doc.dcNo.trim() : '') ||
-      'N/A';
+    const voucher = (doc.source.refNo || '').trim() || 'N/A';
     return {
       id: doc.grvNo,
       date: grvDate,
@@ -406,13 +403,302 @@ export function GrvTopSheetPrint({ header, rows }: GrvTopSheetPrintProps) {
         In Word: {numberToTakaWords(totalBill)}
       </div>
 
-      <div className="mt-16 pt-2 px-4 grid grid-cols-5 gap-4 text-center text-[9.5pt] font-bold text-black">
+      <div className="mt-12 pt-2 px-4 grid grid-cols-5 gap-4 text-center text-[9.5pt] font-bold text-black break-inside-avoid">
         <div>Prepared By</div>
         <div>Checked By</div>
         <div>Branch Accounts</div>
         <div>Parts Coordinator</div>
         <div>Approved By</div>
       </div>
+    </div>
+  );
+}
+
+const FULL_MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+
+function parseFlexibleDate(value: string): { year: number; month: number; day: number } | null {
+  const s = value.trim();
+  if (!s) return null;
+
+  // DD-Mon-YY or DD-Mon-YYYY (e.g. 29-Sep-26)
+  const monMatch = s.match(/^(\d{1,2})[-/\s]([A-Za-z]{3,})[-/\s](\d{2,4})$/);
+  if (monMatch) {
+    const day = Number.parseInt(monMatch[1], 10);
+    const monStr = monMatch[2].slice(0, 3).toLowerCase();
+    const month = SHORT_MONTHS.findIndex((m) => m.toLowerCase() === monStr);
+    let year = Number.parseInt(monMatch[3], 10);
+    if (year < 100) year += 2000;
+    if (month >= 0 && day >= 1 && day <= 31) {
+      return { year, month, day };
+    }
+  }
+
+  // DD.MM.YYYY or DD/MM/YYYY or DD-MM-YYYY
+  const dmyMatch = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
+  if (dmyMatch) {
+    const day = Number.parseInt(dmyMatch[1], 10);
+    const month = Number.parseInt(dmyMatch[2], 10) - 1;
+    let year = Number.parseInt(dmyMatch[3], 10);
+    if (year < 100) year += 2000;
+    if (month >= 0 && month <= 11 && day >= 1 && day <= 31) {
+      return { year, month, day };
+    }
+  }
+
+  // YYYY-MM-DD
+  const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoMatch) {
+    const year = Number.parseInt(isoMatch[1], 10);
+    const month = Number.parseInt(isoMatch[2], 10) - 1;
+    const day = Number.parseInt(isoMatch[3], 10);
+    if (month >= 0 && month <= 11 && day >= 1 && day <= 31) {
+      return { year, month, day };
+    }
+  }
+
+  return null;
+}
+
+function formatDateFromParts(
+  year: number,
+  month: number,
+  day: number,
+  format: 'short' | 'dots'
+): string {
+  const dd = String(day).padStart(2, '0');
+  if (format === 'dots') {
+    const mm = String(month + 1).padStart(2, '0');
+    return `${dd}.${mm}.${year}`;
+  }
+  return `${dd}-${SHORT_MONTHS[month] ?? 'Jan'}-${String(year).slice(2)}`;
+}
+
+interface DatePopupFieldProps {
+  value: string;
+  onChange: (next: string) => void;
+  format: 'short' | 'dots';
+  placeholder?: string;
+  inputClassName?: string;
+}
+
+function DatePopupField({
+  value,
+  onChange,
+  format,
+  placeholder,
+  inputClassName,
+}: DatePopupFieldProps) {
+  const [open, setOpen] = useState(false);
+  const [coords, setCoords] = useState<{ top: number; left: number; openUp: boolean }>({
+    top: 0,
+    left: 0,
+    openUp: false,
+  });
+  const parsed = useMemo(() => parseFlexibleDate(value), [value]);
+  const [viewYear, setViewYear] = useState(() => parsed?.year ?? new Date().getFullYear());
+  const [viewMonth, setViewMonth] = useState(() => parsed?.month ?? new Date().getMonth());
+
+  const triggerRef = useRef<HTMLInputElement | null>(null);
+  const popupRef = useRef<HTMLDivElement | null>(null);
+
+  const openCalendar = () => {
+    const now = new Date();
+    const p = parseFlexibleDate(value);
+    setViewYear(p?.year ?? now.getFullYear());
+    setViewMonth(p?.month ?? now.getMonth());
+
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (rect) {
+      const popupW = 264;
+      const popupH = 296;
+      const openUp =
+        window.innerHeight - rect.bottom < popupH + 12 && rect.top > popupH + 12;
+      const left = Math.min(
+        Math.max(8, rect.left),
+        Math.max(8, window.innerWidth - popupW - 8)
+      );
+      const top = openUp ? Math.max(8, rect.top - popupH - 4) : rect.bottom + 4;
+      setCoords({ top, left, openUp });
+    }
+    setOpen(true);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        popupRef.current?.contains(target) ||
+        triggerRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setOpen(false);
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    const handleScrollOrResize = () => {
+      setOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    window.addEventListener('resize', handleScrollOrResize);
+    window.addEventListener('scroll', handleScrollOrResize, true);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+      window.removeEventListener('resize', handleScrollOrResize);
+      window.removeEventListener('scroll', handleScrollOrResize, true);
+    };
+  }, [open]);
+
+  const stepMonth = (delta: number) => {
+    const next = new Date(viewYear, viewMonth + delta, 1);
+    setViewYear(next.getFullYear());
+    setViewMonth(next.getMonth());
+  };
+
+  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+  const firstWeekday = new Date(viewYear, viewMonth, 1).getDay();
+  const cells: (number | null)[] = [];
+  for (let i = 0; i < firstWeekday; i++) cells.push(null);
+  for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+
+  const today = new Date();
+  const isToday = (d: number) =>
+    d === today.getDate() &&
+    viewMonth === today.getMonth() &&
+    viewYear === today.getFullYear();
+  const isSelected = (d: number) =>
+    Boolean(parsed && d === parsed.day && viewMonth === parsed.month && viewYear === parsed.year);
+
+  const pickDay = (day: number) => {
+    onChange(formatDateFromParts(viewYear, viewMonth, day, format));
+    setOpen(false);
+  };
+
+  const pickToday = () => {
+    const t = new Date();
+    onChange(formatDateFromParts(t.getFullYear(), t.getMonth(), t.getDate(), format));
+    setOpen(false);
+  };
+
+  return (
+    <div className="relative flex items-center">
+      <input
+        ref={triggerRef}
+        type="text"
+        value={value}
+        placeholder={placeholder}
+        onClick={openCalendar}
+        onFocus={openCalendar}
+        onChange={(e) => onChange(e.target.value)}
+        className={inputClassName}
+      />
+      {format === 'dots' && (
+        <button
+          type="button"
+          onClick={() => (open ? setOpen(false) : openCalendar())}
+          aria-label="Open calendar"
+          className="absolute right-2 text-slate-400 hover:text-[#1e40af] cursor-pointer"
+        >
+          <Calendar className="w-4 h-4" aria-hidden="true" />
+        </button>
+      )}
+      {open && (
+        <div
+          ref={popupRef}
+          style={{ position: 'fixed', top: coords.top, left: coords.left, width: 264 }}
+          className="z-[80] bg-white border border-slate-200 rounded-xl shadow-2xl p-3 select-none"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-center justify-between mb-2">
+            <button
+              type="button"
+              onClick={() => stepMonth(-1)}
+              aria-label="Previous month"
+              className="w-7 h-7 inline-flex items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+            </button>
+            <span className="text-xs font-bold text-slate-900">
+              {FULL_MONTHS[viewMonth]} {viewYear}
+            </span>
+            <button
+              type="button"
+              onClick={() => stepMonth(1)}
+              aria-label="Next month"
+              className="w-7 h-7 inline-flex items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
+            >
+              <ChevronRight className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-7 gap-0.5 text-center mb-1">
+            {WEEKDAYS.map((w) => (
+              <div key={w} className="text-[10px] font-semibold text-slate-400 py-1">
+                {w}
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-7 gap-0.5 text-center">
+            {cells.map((day, i) =>
+              day === null ? (
+                <div key={`empty-${i}`} className="h-7" />
+              ) : (
+                <button
+                  key={`day-${day}`}
+                  type="button"
+                  onClick={() => pickDay(day)}
+                  className={`h-7 w-full text-xs font-mono rounded-md transition-colors cursor-pointer ${
+                    isSelected(day)
+                      ? 'bg-[#1e40af] text-white font-bold'
+                      : isToday(day)
+                        ? 'bg-blue-50 text-[#1e40af] font-semibold ring-1 ring-blue-200 hover:bg-blue-100'
+                        : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {day}
+                </button>
+              )
+            )}
+          </div>
+
+          <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between">
+            <button
+              type="button"
+              onClick={pickToday}
+              className="text-[11px] font-semibold text-[#1e40af] hover:underline cursor-pointer"
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              className="text-[11px] font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -539,12 +825,12 @@ export function GrvTopSheetModal({
               <label className="block text-[11px] font-medium text-slate-600 mb-1">
                 Header Date
               </label>
-              <input
-                type="text"
+              <DatePopupField
                 value={header.headerDate}
-                onChange={(e) => onChangeHeader({ ...header, headerDate: e.target.value })}
+                onChange={(next) => onChangeHeader({ ...header, headerDate: next })}
+                format="dots"
                 placeholder="30.09.2026"
-                className="w-full h-9 px-2.5 text-sm font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#1e40af]"
+                inputClassName="w-full h-9 pl-2.5 pr-8 text-sm font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#1e40af] cursor-pointer"
               />
             </div>
           </div>
@@ -592,23 +878,19 @@ export function GrvTopSheetModal({
                       {idx + 1}
                     </td>
                     <td className="border border-slate-300 p-1">
-                      <input
-                        type="text"
+                      <DatePopupField
                         value={row.date}
-                        onChange={(e) => updateRow(idx, { date: e.target.value })}
-                        className="w-full px-1.5 py-1 text-xs text-center font-mono border border-transparent hover:border-slate-300 focus:border-[#1e40af] focus:outline-none rounded"
+                        onChange={(next) => updateRow(idx, { date: next })}
+                        format="short"
+                        placeholder="29-Sep-26"
+                        inputClassName="w-full px-1.5 py-1 text-xs text-center font-mono border border-transparent hover:border-slate-300 focus:border-[#1e40af] focus:outline-none rounded cursor-pointer"
                       />
                     </td>
-                    <td className="border border-slate-300 px-2 py-1.5 text-center font-mono tabular-nums font-semibold">
+                    <td className="border border-slate-300 px-2 py-1.5 text-center font-mono tabular-nums font-semibold bg-slate-50/70 text-slate-800">
                       {row.grvNo}
                     </td>
-                    <td className="border border-slate-300 p-1">
-                      <input
-                        type="text"
-                        value={row.grvDate}
-                        onChange={(e) => updateRow(idx, { grvDate: e.target.value })}
-                        className="w-full px-1.5 py-1 text-xs text-center font-mono border border-transparent hover:border-slate-300 focus:border-[#1e40af] focus:outline-none rounded"
-                      />
+                    <td className="border border-slate-300 px-2 py-1.5 text-center font-mono tabular-nums whitespace-nowrap bg-slate-50/70 text-slate-700">
+                      {row.grvDate}
                     </td>
                     <td className="border border-slate-300 p-1">
                       <input
