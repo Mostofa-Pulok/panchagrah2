@@ -621,13 +621,11 @@ function InHousePrintSheet({
 
         <div className="mt-4 space-y-0.5 text-[10.5px]">
           <div>Best Regards</div>
-          {hasSignatory && (
-            <div className="pt-1 font-medium">
-              {signatory.name.trim() && <div>Name: {signatory.name.trim()}</div>}
-              {signatory.id.trim() && <div>ID: {signatory.id.trim()}</div>}
-              {signatory.desig.trim() && <div>Desig: {signatory.desig.trim()}</div>}
-            </div>
-          )}
+          <div className="pt-1 font-medium space-y-0.5">
+            <div>Name: {hasSignatory ? signatory.name.trim() : ''}</div>
+            <div>ID: {hasSignatory ? signatory.id.trim() : ''}</div>
+            <div>Desig: {hasSignatory ? signatory.desig.trim() : ''}</div>
+          </div>
         </div>
       </div>
     </div>

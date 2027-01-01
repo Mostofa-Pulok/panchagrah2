@@ -624,6 +624,17 @@ export function EstimateDashboard({
   const handleSelectVehicle = (jc: JobCardLookupEntry) => {
     setDraft((prev) => {
       const nextModel = jc.model || prev.vehicle.model;
+      const normKey = (s: string) => s.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '');
+      const prevReg = normKey(prev.vehicle.vehRegNo);
+      const nextReg = normKey(jc.vehRegNo || prev.vehicle.vehRegNo);
+      const prevCh = normKey(prev.vehicle.chassisNo);
+      const nextCh = normKey(jc.chassisNo || prev.vehicle.chassisNo);
+      const prevModelKey = normKey(prev.vehicle.model);
+      const nextModelKey = normKey(nextModel);
+      const isDifferentVehicle =
+        (Boolean(prevReg) && nextReg !== prevReg) ||
+        (Boolean(prevCh) && nextCh !== prevCh) ||
+        (Boolean(prevModelKey) && nextModelKey !== prevModelKey);
       const base: EstimateDraftState = {
         ...prev,
         vehicle: {
@@ -632,7 +643,8 @@ export function EstimateDashboard({
           customerName: jc.customerName || prev.vehicle.customerName,
           chassisNo: jc.chassisNo || prev.vehicle.chassisNo,
           model: nextModel,
-          jobCardNo: jc.jobCardNo || prev.vehicle.jobCardNo || '',
+          // Keep Ref. Job Card No. blank until manually entered; reset only when a different vehicle/model is chosen
+          jobCardNo: isDifferentVehicle ? '' : (prev.vehicle.jobCardNo ?? ''),
           // Keep address blank/as manually typed by user
           address: prev.vehicle.address,
         },
@@ -1872,10 +1884,22 @@ export function EstimateDashboard({
                                 ).isPcbuVehicle
                                   ? 'in_house'
                                   : 'paid';
+                                const prevModelKey = prev.vehicle.model
+                                  .trim()
+                                  .toUpperCase()
+                                  .replace(/[^A-Z0-9]+/g, '');
+                                const isDifferentModel =
+                                  Boolean(prevModelKey) && prevModelKey !== m.key;
                                 return applyServiceModeToDraft(
                                   {
                                     ...prev,
-                                    vehicle: { ...prev.vehicle, model: m.label },
+                                    vehicle: {
+                                      ...prev.vehicle,
+                                      model: m.label,
+                                      jobCardNo: isDifferentModel
+                                        ? ''
+                                        : (prev.vehicle.jobCardNo ?? ''),
+                                    },
                                   },
                                   nextMode
                                 );
