@@ -123,14 +123,14 @@ export function LabourBillPrintSheet({
       </div>
 
       {/* Manual Labor Table */}
-      <table className="estimate-print-table mt-6 text-[12px] leading-[1.35] text-black">
+      <table className="estimate-print-table labour-bill-table mt-6 text-[12.5px] leading-[1.4] text-black">
         <colgroup>
           <col style={{ width: '9%' }} />
           <col style={{ width: '66%' }} />
           <col style={{ width: '25%' }} />
         </colgroup>
         <thead>
-          <tr className="font-bold text-[12px]">
+          <tr className="font-bold text-[12.5px]">
             <th className="py-2 px-1.5 text-center leading-tight">
               SL.
               <br />
@@ -154,23 +154,23 @@ export function LabourBillPrintSheet({
           ) : (
             labour.map((item, idx) => (
               <tr key={item.id}>
-                <td className="py-1.5 px-1.5 text-center tabular-nums">{idx + 1}</td>
-                <td className="py-1.5 px-2.5 text-left">{item.description}</td>
-                <td className="py-1.5 px-2.5 text-center tabular-nums">{fmtInt(item.price)}</td>
+                <td className="py-2 px-1.5 text-center tabular-nums">{idx + 1}</td>
+                <td className="py-2 px-2.5 text-left">{item.description}</td>
+                <td className="py-2 px-2.5 text-center tabular-nums">{fmtInt(item.price)}</td>
               </tr>
             ))
           )}
           <tr className="font-bold text-[12.5px]">
-            <td colSpan={2} className="py-1.5 px-3 text-right">
+            <td colSpan={2} className="py-2 px-3 text-right">
               Total Standard Labour Amount
             </td>
-            <td className="py-1.5 px-2.5 text-center tabular-nums">{fmtInt(totalStdLabour)}</td>
+            <td className="py-2 px-2.5 text-center tabular-nums">{fmtInt(totalStdLabour)}</td>
           </tr>
           <tr className="font-bold text-[12.5px]">
-            <td colSpan={2} className="py-1.5 px-3 text-right">
+            <td colSpan={2} className="py-2 px-3 text-right">
               {payablePct}% of Total Standard Labour Charge
             </td>
-            <td className="py-1.5 px-2.5 text-center tabular-nums">{fmtInt(totalPayable)}</td>
+            <td className="py-2 px-2.5 text-center tabular-nums">{fmtInt(totalPayable)}</td>
           </tr>
         </tbody>
       </table>

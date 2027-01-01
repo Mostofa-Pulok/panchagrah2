@@ -959,7 +959,7 @@
 /* Dedicated A4 Portrait Fit-to-Width print styling for Workshop Estimate / Quotation */
 @page estimate-portrait {
   size: A4 portrait;
-  margin: 7mm 6mm;
+  margin: 0.7in 0.5in 0.35in 0.5in;
 }
 
 .estimate-print-table {
@@ -1025,6 +1025,21 @@
   .estimate-print-table th {
     font-size: 6.3pt !important;
     line-height: 1.15 !important;
+  }
+
+  .estimate-print-table.labour-bill-table {
+    font-size: 12.5px !important;
+    line-height: 1.4 !important;
+  }
+
+  .estimate-print-table.labour-bill-table th,
+  .estimate-print-table.labour-bill-table td {
+    padding: 6px 8px !important;
+  }
+
+  .estimate-print-table.labour-bill-table th {
+    font-size: 12.5px !important;
+    line-height: 1.25 !important;
   }
 
   .estimate-print-table tr {
