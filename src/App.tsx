@@ -111,6 +111,7 @@ import { SheetSetupPanel } from './components/SheetSetupPanel';
 import { InventoryDashboard } from './components/InventoryDashboard';
 import { GrvDashboard, touchGrvSessionActivity } from './components/GrvDashboard';
 import { EstimateDashboard } from './components/EstimateDashboard';
+import { DailyDashboard } from './components/DailyDashboard';
 import { VehicleInfoDashboard } from './components/VehicleInfoDashboard';
 import { ServicingDashboard } from './components/ServicingDashboard';
 import { SalesGoodwillView } from './components/SalesGoodwillView';
@@ -137,6 +138,7 @@ type ActiveTab =
   | 'inventory'
   | 'grv'
   | 'estimate'
+  | 'daily'
   | 'vehicles'
   | 'servicing'
   | 'records'
@@ -152,6 +154,7 @@ const NAV_ITEMS: { id: ActiveTab; label: string }[] = [
   { id: 'inventory', label: 'Inventory' },
   { id: 'grv', label: 'GRV' },
   { id: 'estimate', label: 'Estimate' },
+  { id: 'daily', label: 'Daily' },
   { id: 'vehicles', label: 'Vehicle Info' },
   { id: 'servicing', label: 'Servicing' },
 ];
@@ -171,6 +174,7 @@ const TAB_TO_PATH: Record<ActiveTab, string> = {
   inventory: '/Inventory',
   grv: '/GRV',
   estimate: '/Estimate',
+  daily: '/Daily',
   vehicles: '/VehicleInfo',
   servicing: '/Servicing',
   records: '/Records',
@@ -199,6 +203,8 @@ function resolveTabFromPath(pathname: string): ActiveTab {
       return 'grv';
     case '/estimate':
       return 'estimate';
+    case '/daily':
+      return 'daily';
     case '/vehicleinfo':
     case '/vehicles':
       return 'vehicles';
@@ -1481,6 +1487,7 @@ export default function App() {
           activeTab !== 'inventory' &&
           activeTab !== 'grv' &&
           activeTab !== 'estimate' &&
+          activeTab !== 'daily' &&
           activeTab !== 'vehicles' &&
           activeTab !== 'servicing' &&
           activeTab !== 'records' && (
@@ -1742,6 +1749,9 @@ export default function App() {
           />
         )}
 
+        {/* Daily VAT Calculator View */}
+        {activeTab === 'daily' && <DailyDashboard />}
+
         {/* Vehicle Info View */}
         {activeTab === 'vehicles' && (
           <VehicleInfoDashboard
@@ -1802,6 +1812,7 @@ export default function App() {
           activeTab !== 'inventory' &&
           activeTab !== 'grv' &&
           activeTab !== 'estimate' &&
+          activeTab !== 'daily' &&
           activeTab !== 'vehicles' &&
           activeTab !== 'servicing' &&
           activeTab !== 'records' &&
@@ -1830,6 +1841,7 @@ export default function App() {
           activeTab !== 'salesgoodwill' &&
           activeTab !== 'grv' &&
           activeTab !== 'estimate' &&
+          activeTab !== 'daily' &&
           activeTab !== 'vehicles' &&
           activeTab !== 'servicing' &&
           activeTab !== 'records' &&
