@@ -42,6 +42,7 @@ export interface ParsedEstimatePdfResult {
     remarks: string;
     signatory: EstimateSignatory;
     branch: EstimateBranchInfo;
+    serviceMode?: 'paid' | 'in_house';
   };
   partsCount: number;
   labourCount: number;
@@ -347,13 +348,27 @@ export async function parseEstimatePdfFile(
 
   const lines = extractLinesFromPdfTokens(allTokens);
 
+  const isInHousePdf = lines.some(
+    (l) =>
+      /estimate\s+of\s+spare\s+parts/i.test(l.text) ||
+      /estimate\s+of\s+labou?r\s+charge/i.test(l.text) ||
+      /sub\s*total\s*\(\s*spare\s*\)/i.test(l.text) ||
+      /total\s+estimated\s+spare/i.test(l.text)
+  );
+
+  if (isInHousePdf) {
+    return parseInHouseEstimatePdf(lines, catalogByCode, fallbackBranch);
+  }
+
   const branch: EstimateBranchInfo = { ...fallbackBranch };
   const vehicle: EstimateVehicleInfo = {
     vehRegNo: '',
     customerName: '',
     address: '',
     chassisNo: '',
+    runningKm: '',
     model: '',
+    subject: '',
     refNo: '',
     printDate: '',
   };
@@ -672,7 +687,7 @@ export async function parseEstimatePdfFile(
     const unitType: EstimateUnitType = a.unitType ?? catalogMatch?.unitType ?? (isLub ? 'Ltr' : 'NOS');
     const offerStatus: 'Offer' | 'No Offer' = a.offerStatus ?? catalogMatch?.offerStatus ?? 'No Offer';
     const groupName: EstimateItemGroup =
-      am.group || catalogMatch?.itemGroup || classifyEstimateItemGroup(partNo);
+      am.group || catalogMatch?.itemGroup || classifyEstimateItemGroup(partNo, isLub);
 
     parsedParts.push({
       id: makeId('part'),
@@ -794,6 +809,437 @@ export async function parseEstimatePdfFile(
       labour: parsedLabour,
       remarks,
       signatory,
+      serviceMode: 'paid',
+    },
+    partsCount: parsedParts.length,
+    labourCount: parsedLabour.length,
+    warnings,
+  };
+}
+
+function isLooksLikePartCode(token: string): boolean {
+  const t = token.trim();
+  if (!t || t.length < 4 || t.length > 22) return false;
+  if (!/^[A-Z0-9][A-Z0-9._-]*$/i.test(t)) return false;
+  // Real Tata/local part codes contain at least 3 digits (e.g. 279009130131, G279009130131, TMGO1234)
+  const digitCount = (t.match(/\d/g) ?? []).length;
+  return digitCount >= 3;
+}
+
+function parseInHouseEstimatePdf(
+  lines: PdfLine[],
+  catalogByCode: Map<string, AlternativeCodeEntry>,
+  fallbackBranch: EstimateBranchInfo
+): ParsedEstimatePdfResult {
+  const warnings: string[] = [];
+  const branch: EstimateBranchInfo = { ...fallbackBranch };
+  const vehicle: EstimateVehicleInfo = {
+    vehRegNo: '',
+    customerName: '',
+    address: '',
+    chassisNo: '',
+    runningKm: '',
+    model: '',
+    subject: '',
+    refNo: '',
+    printDate: '',
+  };
+  const signatory: EstimateSignatory = { name: '', id: '', desig: '' };
+
+  type Section = 'header' | 'to' | 'meta' | 'parts' | 'labour' | 'terms' | 'signatory';
+  let section: Section = 'header';
+
+  const toLines: string[] = [];
+  const partsLines: PdfLine[] = [];
+  const labourLines: PdfLine[] = [];
+  let partsHeaderLine: PdfLine | null = null;
+  let detectedLabDisPct = 0;
+
+  for (const line of lines) {
+    const txt = line.text.trim();
+    if (!txt) continue;
+
+    if (/^date\s*:/i.test(txt) && (section === 'header' || section === 'to')) {
+      vehicle.printDate = txt.replace(/^date\s*:\s*/i, '').trim();
+      continue;
+    }
+    if (/^to\s*,?$/i.test(txt) && section === 'header') {
+      section = 'to';
+      continue;
+    }
+    if (/^subject\s*:/i.test(txt)) {
+      vehicle.subject = txt.replace(/^subject\s*:\s*/i, '').trim();
+      section = 'meta';
+      continue;
+    }
+    if (/estimate\s+of\s+spare\s+parts/i.test(txt)) {
+      section = 'parts';
+      continue;
+    }
+    if (/estimate\s+of\s+labou?r\s+charge/i.test(txt)) {
+      section = 'labour';
+      continue;
+    }
+    if (/total\s+estimated\s+spare/i.test(txt)) {
+      section = 'terms';
+      continue;
+    }
+    if (/terms\s*&\s*condit/i.test(txt)) {
+      section = 'terms';
+      continue;
+    }
+    if (/^best\s*regards/i.test(txt)) {
+      section = 'signatory';
+      continue;
+    }
+
+    if (section === 'header') {
+      const cleaned = txt
+        .replace(/TATA\s*MOTORS/gi, '')
+        .replace(/Connecting\s*Aspirations/gi, '')
+        .replace(/NITOL-?NILOY/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!cleaned) continue;
+      if (/nitol\s*motors/i.test(cleaned)) {
+        branch.companyTitle = cleaned;
+      } else if (!/date\s*:/i.test(cleaned)) {
+        branch.addressLine = cleaned;
+      }
+      continue;
+    }
+
+    if (section === 'to') {
+      if (/^(veh\.?\s*reg|model\s*:|running\s*km|dear\s*sir)/i.test(txt)) {
+        section = 'meta';
+      } else {
+        toLines.push(txt);
+        continue;
+      }
+    }
+
+    if (section === 'meta') {
+      if (/veh\.?\s*reg\s*no\s*:/i.test(txt)) {
+        const regMatch = txt.match(/veh\.?\s*reg\s*no\s*:\s*(.*?)(?:\s+model\s*:\s*(.*))?$/i);
+        if (regMatch) {
+          vehicle.vehRegNo = (regMatch[1] ?? '').trim();
+          if (regMatch[2]) vehicle.model = regMatch[2].trim();
+        }
+      } else if (/model\s*:/i.test(txt) && !/veh\.?\s*reg/i.test(txt)) {
+        const m = txt.match(/model\s*:\s*(.*)$/i);
+        if (m) vehicle.model = m[1].trim();
+      }
+      if (/running\s*km\s*:/i.test(txt)) {
+        const kmMatch = txt.match(/running\s*km\s*:\s*(.*?)(?:\s+delivery\s*date\s*:.*)?$/i);
+        if (kmMatch) vehicle.runningKm = (kmMatch[1] ?? '').trim();
+      }
+      if (/chassis\s*no\s*:/i.test(txt)) {
+        vehicle.chassisNo = txt.replace(/^chassis\s*no\s*:\s*/i, '').trim();
+      }
+      continue;
+    }
+
+    if (section === 'parts') {
+      if (/sl\.?\s*no/i.test(txt) && (/parts?\s*description/i.test(txt) || /unit\s*price/i.test(txt))) {
+        partsHeaderLine = line;
+        continue;
+      }
+      if (/^sub\s*total\s*\(\s*spare\s*\)/i.test(txt)) continue;
+      if (/no\s+spare\s+parts\s+added/i.test(txt)) continue;
+      partsLines.push(line);
+      continue;
+    }
+
+    if (section === 'labour') {
+      const disMatch = txt.match(/sub\s*total\s*\(\s*labou?r\s*\)\s*[-–]\s*([\d.]+)\s*%\s*discount/i);
+      if (disMatch) {
+        const pct = parseCleanNumber(disMatch[1]);
+        if (Number.isFinite(pct) && pct > 0) detectedLabDisPct = pct;
+        continue;
+      }
+      if (/^sub\s*total\s*\(\s*labou?r\s*\)/i.test(txt)) continue;
+      if (/sl\.?\s*no/i.test(txt) && /unit\s*price/i.test(txt)) continue;
+      labourLines.push(line);
+      continue;
+    }
+
+    if (section === 'signatory') {
+      if (/^name\s*:/i.test(txt)) signatory.name = txt.replace(/^name\s*:\s*/i, '').trim();
+      else if (/^id\s*:/i.test(txt)) signatory.id = txt.replace(/^id\s*:\s*/i, '').trim();
+      else if (/^desig\s*:/i.test(txt)) signatory.desig = txt.replace(/^desig\s*:\s*/i, '').trim();
+    }
+  }
+
+  if (toLines.length > 0) {
+    vehicle.customerName = toLines[0].trim();
+    if (toLines.length > 1) {
+      vehicle.address = toLines.slice(1).join(', ').trim();
+    }
+  }
+
+  // Detect whether parts header contains ITEM CODE column and compute X bounds
+  const hasItemCodeCol = Boolean(partsHeaderLine && /item\s*code/i.test(partsHeaderLine.text));
+  let itemCodeMaxX = 0;
+  let slMaxX = 65;
+  if (partsHeaderLine) {
+    const toks = partsHeaderLine.tokens;
+    const findMid = (re: RegExp): number | null => {
+      const t = toks.find((tk) => re.test(tk.text));
+      return t ? t.x + t.width / 2 : null;
+    };
+    const slTok = toks.find((tk) => /^sl/i.test(tk.text));
+    const itemTok = toks.find((tk) => /^item$/i.test(tk.text) || /item\s*code/i.test(tk.text));
+    const descTok = toks.find((tk) => /^parts?$/i.test(tk.text) || /description/i.test(tk.text));
+    if (slTok && itemTok) {
+      slMaxX = (slTok.x + slTok.width + itemTok.x) / 2;
+    } else if (slTok) {
+      slMaxX = slTok.x + slTok.width + 8;
+    }
+    const codeEndX = findMid(/^code$/i) ?? (itemTok ? itemTok.x + itemTok.width : null);
+    if (hasItemCodeCol && codeEndX !== null && descTok) {
+      itemCodeMaxX = (codeEndX + descTok.x) / 2 + 12;
+    }
+  }
+
+  // Parse In-house Spare Parts rows (handles both with and without ITEM CODE, plus wrapped descriptions)
+  interface InHouseAnchor {
+    line: PdfLine;
+    partNo: string;
+    desc: string;
+    unitPrice: number;
+    qty: number;
+    mrpPrice: number;
+    extraAbove: string[];
+    extraBelow: string[];
+  }
+  const partAnchors: InHouseAnchor[] = [];
+  const partWraps: PdfLine[] = [];
+
+  for (const line of partsLines) {
+    const txt = line.text;
+    const m = txt.match(
+      /^(\d{1,3})\s+(.*?)\s+(-?[\d,]+(?:\.\d+)?)\s+(-?[\d,]+(?:\.\d+)?)\s+(-?[\d,]+(?:\.\d+)?)(?:\s+.*)?$/
+    );
+    if (m) {
+      const middle = m[2].trim();
+      const unitPrice = parseCleanNumber(m[3]);
+      const qty = parseCleanNumber(m[4]);
+      const mrpPrice = parseCleanNumber(m[5]);
+
+      if (Number.isFinite(unitPrice) && Number.isFinite(qty) && Number.isFinite(mrpPrice)) {
+        let partNo = '';
+        let desc = middle;
+
+        if (hasItemCodeCol) {
+          // Prefer column boundary if available, otherwise split first code-like token
+          const firstSpace = middle.indexOf(' ');
+          const firstToken = firstSpace !== -1 ? middle.slice(0, firstSpace).trim() : middle;
+          const restText = firstSpace !== -1 ? middle.slice(firstSpace + 1).trim() : '';
+
+          if (itemCodeMaxX > 0) {
+            const codeToks = line.tokens.filter(
+              (t, idx) => idx > 0 && t.x >= slMaxX - 6 && t.x < itemCodeMaxX
+            );
+            const candidateCode = codeToks.map((t) => t.text).join('').trim();
+            if (candidateCode && isLooksLikePartCode(candidateCode)) {
+              partNo = candidateCode;
+              const descToks = line.tokens.filter((t) => {
+                if (t.x < itemCodeMaxX) return false;
+                if (isNumericToken(t.text)) return false;
+                return true;
+              });
+              // Better: strip candidateCode from the front of middle
+              const idxInMid = middle.indexOf(codeToks[0].text);
+              if (idxInMid !== -1) {
+                const afterCode = middle
+                  .slice(idxInMid + codeToks[codeToks.length - 1].text.length)
+                  .trim();
+                desc = afterCode || descToks.map((t) => t.text).join(' ').trim();
+              } else {
+                desc = restText || middle;
+              }
+            } else if (isLooksLikePartCode(firstToken)) {
+              partNo = firstToken;
+              desc = restText;
+            }
+          } else if (isLooksLikePartCode(firstToken)) {
+            partNo = firstToken;
+            desc = restText;
+          }
+        } else {
+          // Even without ITEM CODE header, safely split if first token is unmistakably a part code
+          const firstSpace = middle.indexOf(' ');
+          if (firstSpace !== -1) {
+            const firstToken = middle.slice(0, firstSpace).trim();
+            if (isLooksLikePartCode(firstToken) && catalogByCode.has(normalizeCode(firstToken))) {
+              partNo = firstToken;
+              desc = middle.slice(firstSpace + 1).trim();
+            }
+          }
+        }
+
+        partAnchors.push({
+          line,
+          partNo,
+          desc,
+          unitPrice,
+          qty: qty > 0 ? qty : 1,
+          mrpPrice,
+          extraAbove: [],
+          extraBelow: [],
+        });
+        continue;
+      }
+    }
+    partWraps.push(line);
+  }
+
+  for (const w of partWraps) {
+    let best: InHouseAnchor | null = null;
+    let bestDist = Infinity;
+    let isAbove = false;
+    for (const a of partAnchors) {
+      if (a.line.page !== w.page) continue;
+      const d = Math.abs(a.line.y - w.y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = a;
+        isAbove = w.y > a.line.y;
+      }
+    }
+    if (best && bestDist < 28) {
+      if (isAbove) best.extraAbove.push(w.text);
+      else best.extraBelow.push(w.text);
+    }
+  }
+
+  const parsedParts: EstimatePartLine[] = partAnchors.map((a) => {
+    const fullDesc = [...a.extraAbove, a.desc, ...a.extraBelow]
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join(' ');
+    const catalogMatch = a.partNo ? catalogByCode.get(normalizeCode(a.partNo)) : undefined;
+    const priceInclVat =
+      a.unitPrice > 0 ? a.unitPrice : a.qty > 0 && a.mrpPrice > 0 ? a.mrpPrice / a.qty : 0;
+    const isLub = catalogMatch?.isLubricant ?? detectIsLubricant(a.partNo, '', fullDesc);
+    const groupName =
+      catalogMatch?.itemGroup ?? classifyEstimateItemGroup(a.partNo || fullDesc, isLub);
+    const unitType: EstimateUnitType = catalogMatch?.unitType ?? (isLub ? 'Ltr' : 'NOS');
+    return {
+      id: makeId('part'),
+      partNo: a.partNo || '—',
+      description: fullDesc || catalogMatch?.description || a.partNo || 'Spare Part',
+      groupName,
+      unitType,
+      offerStatus: 'No Offer',
+      qty: a.qty,
+      priceInclVat: Math.round(priceInclVat * 100) / 100,
+      ptsPriceInclVat: catalogMatch?.ptsPrice || Math.round(priceInclVat * 100) / 100,
+      offerPriceInclVat: catalogMatch?.offerPrice || 0,
+      vatRate: catalogMatch?.vatRate ?? 0.15,
+      discountPct: 0,
+      priceSource: catalogMatch?.source ?? 'manual',
+      isLubricant: isLub,
+      rawType: catalogMatch?.type || catalogMatch?.fastLocal || '',
+    };
+  });
+
+  // Parse In-house Labor Charge rows (supports wrapped descriptions like "RUBBER HANGER REPLACE ... / REPAIR")
+  interface InHouseLabAnchor {
+    line: PdfLine;
+    desc: string;
+    price: number;
+    extraAbove: string[];
+    extraBelow: string[];
+  }
+  const labAnchors: InHouseLabAnchor[] = [];
+  const labWraps: PdfLine[] = [];
+
+  for (const line of labourLines) {
+    const txt = line.text;
+    // Matches: SL <desc> <unitPrice> <qty> <mrpPrice>
+    const m3 = txt.match(
+      /^(\d{1,3})\s+(.*?)\s+(-?[\d,]+(?:\.\d+)?)\s+(-?[\d,]+(?:\.\d+)?)\s+(-?[\d,]+(?:\.\d+)?)(?:\s+.*)?$/
+    );
+    if (m3) {
+      const unitP = parseCleanNumber(m3[3]);
+      const mrpP = parseCleanNumber(m3[5]);
+      const price = Number.isFinite(unitP) && unitP > 0 ? unitP : Number.isFinite(mrpP) ? mrpP : 0;
+      labAnchors.push({
+        line,
+        desc: m3[2].trim(),
+        price,
+        extraAbove: [],
+        extraBelow: [],
+      });
+      continue;
+    }
+    // Fallback: SL <desc> <price>
+    const m1 = txt.match(/^(\d{1,3})\s+(.*?)\s+(-?[\d,]+(?:\.\d+)?)\s*$/);
+    if (m1) {
+      const price = parseCleanNumber(m1[3]);
+      if (Number.isFinite(price)) {
+        labAnchors.push({
+          line,
+          desc: m1[2].trim(),
+          price,
+          extraAbove: [],
+          extraBelow: [],
+        });
+        continue;
+      }
+    }
+    if (/^\d{1,3}\s+0\s+1\s+0$/.test(txt)) continue;
+    labWraps.push(line);
+  }
+
+  for (const w of labWraps) {
+    let best: InHouseLabAnchor | null = null;
+    let bestDist = Infinity;
+    let isAbove = false;
+    for (const a of labAnchors) {
+      if (a.line.page !== w.page) continue;
+      const d = Math.abs(a.line.y - w.y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = a;
+        isAbove = w.y > a.line.y;
+      }
+    }
+    if (best && bestDist < 28) {
+      if (isAbove) best.extraAbove.push(w.text);
+      else best.extraBelow.push(w.text);
+    }
+  }
+
+  const parsedLabour: EstimateLabourLine[] = labAnchors
+    .map((a) => ({
+      id: makeId('lab'),
+      description:
+        [...a.extraAbove, a.desc, ...a.extraBelow]
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .join(' ') || 'Labour Charge',
+      price: a.price > 0 ? a.price : 0,
+      discountPct: detectedLabDisPct > 0 ? detectedLabDisPct : 0,
+    }))
+    .filter((l) => l.description || l.price > 0);
+
+  if (parsedParts.length === 0 && parsedLabour.length === 0) {
+    warnings.push(
+      'No spare parts or labor rows were detected in this In-house PDF. Make sure it is a text-based PDF saved from Print → Save as PDF.'
+    );
+  }
+
+  return {
+    draft: {
+      branch,
+      vehicle,
+      parts: parsedParts,
+      labour: parsedLabour,
+      remarks: '',
+      signatory,
+      serviceMode: 'in_house',
     },
     partsCount: parsedParts.length,
     labourCount: parsedLabour.length,

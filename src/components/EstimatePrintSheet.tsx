@@ -492,26 +492,28 @@ function InHousePrintSheet({
         </div>
       </div>
 
-      {/* Unified Bordered Table (NO Item Code column in In-house print/preview) */}
-      <table className="estimate-print-table mt-2.5 text-[10.5px] leading-[1.28] text-black">
+      {/* Unified Bordered Table (7 columns including ITEM CODE) */}
+      <table className="estimate-print-table mt-2.5 text-[10.2px] leading-[1.28] text-black">
         <colgroup>
-          <col style={{ width: '7.5%' }} />
-          <col style={{ width: '44.5%' }} />
-          <col style={{ width: '12%' }} />
+          <col style={{ width: '5.5%' }} />
+          <col style={{ width: '15.5%' }} />
+          <col style={{ width: '35%' }} />
           <col style={{ width: '11%' }} />
-          <col style={{ width: '12.5%' }} />
+          <col style={{ width: '8.5%' }} />
+          <col style={{ width: '12%' }} />
           <col style={{ width: '12.5%' }} />
         </colgroup>
         <tbody>
           {/* Spare Parts Banner */}
           <tr className="font-bold text-[11px]" style={{ backgroundColor: '#d9d9d9' }}>
-            <td colSpan={6} className="py-1 px-2 text-center">
+            <td colSpan={7} className="py-1 px-2 text-center">
               ESTIMATE OF SPARE PARTS
             </td>
           </tr>
           {/* Table Header */}
-          <tr className="font-bold text-[10px]">
+          <tr className="font-bold text-[9.6px]">
             <th className="py-1 px-1 text-center">SL.No</th>
+            <th className="py-1 px-1 text-center">ITEM CODE</th>
             <th className="py-1 px-1.5 text-center">PARTS DESCRIPTION</th>
             <th className="py-1 px-1 text-center">UNIT PRICE</th>
             <th className="py-1 px-1 text-center">QUANTITY</th>
@@ -520,7 +522,7 @@ function InHousePrintSheet({
           </tr>
           {flatParts.length === 0 ? (
             <tr>
-              <td colSpan={6} className="py-2 text-center text-[10px] text-slate-500">
+              <td colSpan={7} className="py-2 text-center text-[10px] text-slate-500">
                 No spare parts added.
               </td>
             </tr>
@@ -528,6 +530,9 @@ function InHousePrintSheet({
             flatParts.map((line, idx) => (
               <tr key={line.id}>
                 <td className="py-1 px-1 text-center tabular-nums">{idx + 1}</td>
+                <td className="py-1 px-1 text-left font-mono text-[9.2px] whitespace-nowrap">
+                  {line.partNo}
+                </td>
                 <td className="py-1 px-1.5 text-left">{line.description}</td>
                 <td className="py-1 px-1.5 text-right tabular-nums">
                   {fmtUnitPrice(line.priceInclVat)}
@@ -540,8 +545,8 @@ function InHousePrintSheet({
               </tr>
             ))
           )}
-          <tr className="font-bold text-[10.8px]">
-            <td colSpan={4} className="py-1 px-2 text-center">
+          <tr className="font-bold text-[10.5px]">
+            <td colSpan={5} className="py-1 px-2 text-center">
               SUB TOTAL (SPARE)
             </td>
             <td className="py-1 px-1.5 text-right tabular-nums">{fmtInt(spareSubTotal)}</td>
@@ -550,13 +555,14 @@ function InHousePrintSheet({
 
           {/* Labor Charge Banner */}
           <tr className="font-bold text-[11px]" style={{ backgroundColor: '#d9d9d9' }}>
-            <td colSpan={6} className="py-1 px-2 text-center">
+            <td colSpan={7} className="py-1 px-2 text-center">
               ESTIMATE OF LABOR CHARGE
             </td>
           </tr>
           {labour.length === 0 ? (
             <tr>
               <td className="py-1 px-1 text-center tabular-nums">1</td>
+              <td className="py-1 px-1 text-left">&nbsp;</td>
               <td className="py-1 px-1.5 text-left">&nbsp;</td>
               <td className="py-1 px-1.5 text-right tabular-nums">0</td>
               <td className="py-1 px-1 text-center tabular-nums">1</td>
@@ -567,6 +573,7 @@ function InHousePrintSheet({
             labour.map((item, idx) => (
               <tr key={item.id}>
                 <td className="py-1 px-1 text-center tabular-nums">{idx + 1}</td>
+                <td className="py-1 px-1 text-left">&nbsp;</td>
                 <td className="py-1 px-1.5 text-left">{item.description}</td>
                 <td className="py-1 px-1.5 text-right tabular-nums">{fmtInt(item.price)}</td>
                 <td className="py-1 px-1 text-center tabular-nums">1</td>
@@ -575,24 +582,24 @@ function InHousePrintSheet({
               </tr>
             ))
           )}
-          <tr className="font-bold text-[10.8px]">
-            <td colSpan={4} className="py-1 px-2 text-center">
+          <tr className="font-bold text-[10.5px]">
+            <td colSpan={5} className="py-1 px-2 text-center">
               SUB TOTAL (LABOR)
             </td>
             <td className="py-1 px-1.5 text-right tabular-nums">{fmtInt(laborSubTotal)}</td>
             <td />
           </tr>
           {totals.labourDisAmt > 0 && (
-            <tr className="font-bold text-[10.8px]">
-              <td colSpan={4} className="py-1 px-2 text-center">
+            <tr className="font-bold text-[10.5px]">
+              <td colSpan={5} className="py-1 px-2 text-center">
                 SUB TOTAL (LABOR) - {effectiveDisPct}% DISCOUNT
               </td>
               <td className="py-1 px-1.5 text-right tabular-nums">{fmtInt(laborAfterDis)}</td>
               <td />
             </tr>
           )}
-          <tr className="font-bold text-[10.8px]">
-            <td colSpan={4} className="py-1.5 px-2 text-center">
+          <tr className="font-bold text-[10.5px]">
+            <td colSpan={5} className="py-1.5 px-2 text-center">
               TOTAL ESTIMATED SPARE &amp; LABOR AMOUNT
             </td>
             <td className="py-1.5 px-1.5 text-right tabular-nums">{fmtInt(grandTotal)}</td>

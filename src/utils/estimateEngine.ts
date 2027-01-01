@@ -154,8 +154,34 @@ export interface EstimateVehicleInfo {
   runningKm?: string;
   model: string;
   subject?: string;
+  billDate?: string; // ISO YYYY-MM-DD for Manual Labor Bill
+  jobCardNo?: string; // Ref. Job Card No. for Manual Labor Bill
   refNo: string;
   printDate: string;
+}
+
+export function getTodayIsoDate(date = new Date()): string {
+  const yyyy = date.getFullYear();
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const dd = String(date.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export function formatBillDateDisplay(isoDate: string | undefined): string {
+  const raw = (isoDate ?? '').trim();
+  const match = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (match) {
+    const yyyy = match[1];
+    const mIdx = Number.parseInt(match[2], 10) - 1;
+    const dd = match[3];
+    const mmm = SHORT_MONTHS[mIdx] ?? 'Jan';
+    return `${dd}-${mmm}-${yyyy}`;
+  }
+  if (raw) return raw;
+  const now = new Date();
+  const dd = String(now.getDate()).padStart(2, '0');
+  const mmm = SHORT_MONTHS[now.getMonth()] ?? 'Jan';
+  return `${dd}-${mmm}-${now.getFullYear()}`;
 }
 
 export const IN_HOUSE_DEFAULT_SUBJECT = 'Repair Estimate for Service.';
@@ -365,6 +391,8 @@ export function createEmptyDraft(): EstimateDraftState {
       runningKm: '',
       model: '',
       subject: '',
+      billDate: getTodayIsoDate(now),
+      jobCardNo: '',
       refNo: generateEstimateRef(now, branchKey),
       printDate: formatEstimatePrintDate(now),
     },
@@ -396,6 +424,11 @@ export function loadEstimateDraft(): EstimateDraftState {
         ...(parsed.vehicle ?? {}),
         runningKm: typeof parsed.vehicle?.runningKm === 'string' ? parsed.vehicle.runningKm : '',
         subject: typeof parsed.vehicle?.subject === 'string' ? parsed.vehicle.subject : '',
+        billDate:
+          typeof parsed.vehicle?.billDate === 'string' && parsed.vehicle.billDate.trim()
+            ? parsed.vehicle.billDate
+            : fallback.vehicle.billDate,
+        jobCardNo: typeof parsed.vehicle?.jobCardNo === 'string' ? parsed.vehicle.jobCardNo : '',
         refNo: parsed.vehicle?.refNo || fallback.vehicle.refNo,
         printDate: parsed.vehicle?.printDate || fallback.vehicle.printDate,
       },

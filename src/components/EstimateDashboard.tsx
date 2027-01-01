@@ -7,6 +7,7 @@ import {
   Pencil,
   Plus,
   Printer,
+  ReceiptText,
   RefreshCw,
   RotateCcw,
   Search,
@@ -38,6 +39,7 @@ import {
   formatEstimatePrintDate,
   generateEstimateRef,
   getModelMatchSets,
+  getTodayIsoDate,
   getVatLabel,
   isValidEstimateChassisNo,
   isValidEstimateVehReg,
@@ -69,6 +71,7 @@ import {
   type ParsedPcbuData,
 } from '../utils/pcbuEngine';
 import { EstimatePrintSheet } from './EstimatePrintSheet';
+import { LabourBillPrintSheet } from './LabourBillPrintSheet';
 import { exportEstimateToExcel } from '../utils/estimateExcelExport';
 
 interface EstimateDashboardProps {
@@ -101,7 +104,7 @@ export function EstimateDashboard({
   onOpenSetup,
 }: EstimateDashboardProps) {
   const [draft, setDraft] = useState<EstimateDraftState>(() => loadEstimateDraft());
-  const [viewMode, setViewMode] = useState<'edit' | 'preview'>('edit');
+  const [viewMode, setViewMode] = useState<'edit' | 'preview' | 'labour_bill'>('edit');
   const [confirmReset, setConfirmReset] = useState(false);
   const [isImportingPdf, setIsImportingPdf] = useState(false);
   const [pdfNotice, setPdfNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -265,6 +268,9 @@ export function EstimateDashboard({
 
   const handleSetServiceMode = (mode: EstimateServiceMode) => {
     setDraft((prev) => applyServiceModeToDraft(prev, mode));
+    if (mode !== 'in_house' && viewMode === 'labour_bill') {
+      setViewMode('edit');
+    }
   };
 
   const matchingVehicles = useMemo(() => {
@@ -374,6 +380,8 @@ export function EstimateDashboard({
             runningKm: '',
             model: '',
             subject: '',
+            billDate: getTodayIsoDate(),
+            jobCardNo: '',
           },
         },
         'paid'
@@ -612,6 +620,7 @@ export function EstimateDashboard({
           customerName: jc.customerName || prev.vehicle.customerName,
           chassisNo: jc.chassisNo || prev.vehicle.chassisNo,
           model: nextModel,
+          jobCardNo: jc.jobCardNo || prev.vehicle.jobCardNo || '',
           // Keep address blank/as manually typed by user
           address: prev.vehicle.address,
         },
@@ -644,11 +653,16 @@ export function EstimateDashboard({
     const now = new Date();
     const nextPrintDate = formatEstimatePrintDate(now);
     const originalTitle = document.title;
-    const pdfFilename = buildEstimatePdfFilename(
-      draft.vehicle.refNo,
-      draft.vehicle.model,
-      draft.vehicle.vehRegNo
-    );
+    const isLabourBill = viewMode === 'labour_bill' && isInHouse;
+    const safeJc = (draft.vehicle.jobCardNo ?? '').trim().replace(/[^a-zA-Z0-9_-]+/g, '');
+    const safeReg = draft.vehicle.vehRegNo.trim().replace(/[^a-zA-Z0-9_-]+/g, '');
+    const pdfFilename = isLabourBill
+      ? `LabourBill_${safeJc || 'Manual'}${safeReg ? `_${safeReg}` : ''}`
+      : buildEstimatePdfFilename(
+          draft.vehicle.refNo,
+          draft.vehicle.model,
+          draft.vehicle.vehRegNo
+        );
 
     setDraft((prev) => ({
       ...prev,
@@ -720,9 +734,11 @@ export function EstimateDashboard({
         return;
       }
 
+      const uploadedMode: EstimateServiceMode =
+        result.draft.serviceMode === 'in_house' ? 'in_house' : 'paid';
       setDraft((prev) => ({
         branch: result.draft.branch || prev.branch,
-        serviceMode: 'paid',
+        serviceMode: uploadedMode,
         vehicle: {
           ...prev.vehicle,
           ...result.draft.vehicle,
@@ -737,9 +753,10 @@ export function EstimateDashboard({
       setViewMode('edit');
       setPartNotice(null);
       setConfirmReset(false);
+      const modeLabel = uploadedMode === 'in_house' ? 'In-house' : 'Paid Service';
       setPdfNotice({
         type: 'ok',
-        text: `Loaded ${result.draft.vehicle.refNo || file.name} (${result.partsCount} part${result.partsCount === 1 ? '' : 's'}, ${result.labourCount} labour line${result.labourCount === 1 ? '' : 's'}). You can edit, add/remove items, and save again.`,
+        text: `Loaded ${modeLabel} PDF ${result.draft.vehicle.vehRegNo || result.draft.vehicle.refNo || file.name} (${result.partsCount} part${result.partsCount === 1 ? '' : 's'}, ${result.labourCount} labour line${result.labourCount === 1 ? '' : 's'}). You can edit, add/remove items, and save again.`,
       });
     } catch (err) {
       const message =
@@ -1218,6 +1235,20 @@ export function EstimateDashboard({
                 <Eye className="w-3.5 h-3.5" aria-hidden="true" />
                 A4 Preview
               </button>
+              {isInHouse && (
+                <button
+                  type="button"
+                  onClick={() => setViewMode('labour_bill')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    viewMode === 'labour_bill'
+                      ? 'bg-teal-700 text-white shadow-sm'
+                      : 'text-teal-800 hover:text-teal-950'
+                  }`}
+                >
+                  <ReceiptText className="w-3.5 h-3.5" aria-hidden="true" />
+                  Labour Bill
+                </button>
+              )}
             </div>
 
             <input
@@ -1377,6 +1408,70 @@ export function EstimateDashboard({
             serviceMode={serviceMode}
             isPreview
           />
+        </section>
+      ) : viewMode === 'labour_bill' && isInHouse ? (
+        <section className="no-print space-y-3">
+          <div className="bg-white border border-teal-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1 max-w-xl">
+              <label className="block">
+                <span className="block text-xs font-medium text-slate-700 mb-1">Bill Date</span>
+                <input
+                  type="date"
+                  value={draft.vehicle.billDate || getTodayIsoDate()}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      vehicle: { ...prev.vehicle, billDate: e.target.value },
+                    }))
+                  }
+                  className="w-full h-10 px-3 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-teal-700"
+                />
+              </label>
+              <label className="block">
+                <span className="block text-xs font-medium text-slate-700 mb-1">
+                  Ref. Job Card No.
+                </span>
+                <input
+                  type="text"
+                  value={draft.vehicle.jobCardNo ?? ''}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      vehicle: { ...prev.vehicle, jobCardNo: e.target.value },
+                    }))
+                  }
+                  placeholder="e.g. 1415"
+                  className="w-full h-10 px-3 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-teal-700"
+                />
+              </label>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setViewMode('edit')}
+                className="h-10 px-3.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                Back to Build
+              </button>
+              <button
+                type="button"
+                onClick={handlePrint}
+                className="inline-flex items-center gap-1.5 h-10 px-4 text-xs sm:text-sm font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 cursor-pointer"
+              >
+                <Printer className="w-4 h-4" aria-hidden="true" />
+                Print Labour Bill
+              </button>
+            </div>
+          </div>
+          <div className="bg-slate-100 border border-slate-200 rounded-xl p-3 sm:p-6 overflow-x-auto">
+            <LabourBillPrintSheet
+              branch={draft.branch}
+              vehicle={draft.vehicle}
+              totals={totals}
+              labour={draft.labour}
+              isPreview
+            />
+          </div>
         </section>
       ) : (
         <div className="no-print space-y-4">
@@ -1668,29 +1763,6 @@ export function EstimateDashboard({
                 )}
               </div>
 
-              {/* Running KM (between Chassis No and Model — shown for In-house estimate) */}
-              {isInHouse && (
-                <label className="block">
-                  <span className="block text-xs font-medium text-slate-700 mb-1">
-                    Running KM
-                  </span>
-                  <input
-                    id="estimate-running-km"
-                    type="text"
-                    inputMode="numeric"
-                    value={draft.vehicle.runningKm ?? ''}
-                    onChange={(e) =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        vehicle: { ...prev.vehicle, runningKm: e.target.value },
-                      }))
-                    }
-                    placeholder="e.g. 77402"
-                    className="w-full h-11 md:h-10 px-3 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-teal-700"
-                  />
-                </label>
-              )}
-
               {/* Model Searchable Clickable Dropdown (Shared across all branches from All (Model & Parts) Col B) */}
               <div ref={modelBoxRef} className="relative">
                 <label
@@ -1807,6 +1879,29 @@ export function EstimateDashboard({
                   </div>
                 )}
               </div>
+
+              {/* Running KM (after Model — shown for In-house estimate) */}
+              {isInHouse && (
+                <label className="block">
+                  <span className="block text-xs font-medium text-slate-700 mb-1">
+                    Running KM
+                  </span>
+                  <input
+                    id="estimate-running-km"
+                    type="text"
+                    inputMode="numeric"
+                    value={draft.vehicle.runningKm ?? ''}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        vehicle: { ...prev.vehicle, runningKm: e.target.value },
+                      }))
+                    }
+                    placeholder="e.g. 77402"
+                    className="w-full h-11 md:h-10 px-3 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-teal-700"
+                  />
+                </label>
+              )}
 
               {isInHouse && (
                 <label className="block md:col-span-2 lg:col-span-2">
@@ -2735,31 +2830,43 @@ export function EstimateDashboard({
                   )}
                 </p>
               </div>
-              {pcbuMatch.tier && parsedPcbu && parsedPcbu.labourCount > 0 && (
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {isInHouse && (
                   <button
                     type="button"
-                    onClick={() => setShowPcbuLabourChart((v) => !v)}
-                    aria-expanded={showPcbuLabourChart}
-                    className={`inline-flex items-center gap-1.5 h-8 px-3 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      showPcbuLabourChart
-                        ? 'bg-teal-700 text-white border-teal-700'
-                        : 'bg-teal-50 text-teal-800 border-teal-200 hover:bg-teal-100'
-                    }`}
+                    onClick={() => setViewMode('labour_bill')}
+                    className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-semibold rounded-lg border border-teal-700 bg-teal-700 text-white hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    Labour Chart ({filteredPcbuLabour.length})
+                    <ReceiptText className="w-3.5 h-3.5" aria-hidden="true" />
+                    Labour Bill
                   </button>
-                  <label className="inline-flex items-center gap-2 h-8 text-xs font-medium text-teal-900 bg-teal-50 border border-teal-200 px-3 rounded-lg cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={autoAddPcbuLabour}
-                      onChange={(e) => setAutoAddPcbuLabour(e.target.checked)}
-                      className="accent-teal-700 w-3.5 h-3.5 cursor-pointer"
-                    />
-                    Auto-add labour from parts
-                  </label>
-                </div>
-              )}
+                )}
+                {pcbuMatch.tier && parsedPcbu && parsedPcbu.labourCount > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowPcbuLabourChart((v) => !v)}
+                      aria-expanded={showPcbuLabourChart}
+                      className={`inline-flex items-center gap-1.5 h-8 px-3 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        showPcbuLabourChart
+                          ? 'bg-teal-700 text-white border-teal-700'
+                          : 'bg-teal-50 text-teal-800 border-teal-200 hover:bg-teal-100'
+                      }`}
+                    >
+                      Labour Chart ({filteredPcbuLabour.length})
+                    </button>
+                    <label className="inline-flex items-center gap-2 h-8 text-xs font-medium text-teal-900 bg-teal-50 border border-teal-200 px-3 rounded-lg cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={autoAddPcbuLabour}
+                        onChange={(e) => setAutoAddPcbuLabour(e.target.checked)}
+                        className="accent-teal-700 w-3.5 h-3.5 cursor-pointer"
+                      />
+                      Auto-add labour from parts
+                    </label>
+                  </>
+                )}
+              </div>
             </div>
 
             {showPcbuLabourChart && pcbuMatch.tier && parsedPcbu && parsedPcbu.labourCount > 0 && (
@@ -3205,15 +3312,24 @@ export function EstimateDashboard({
       </div>
 
       {/* Dedicated Hidden A4 Print Layer (always active on window.print()) */}
-      <EstimatePrintSheet
-        branch={draft.branch}
-        vehicle={draft.vehicle}
-        totals={totals}
-        labour={draft.labour}
-        remarks={draft.remarks}
-        signatory={draft.signatory}
-        serviceMode={serviceMode}
-      />
+      {viewMode === 'labour_bill' && isInHouse ? (
+        <LabourBillPrintSheet
+          branch={draft.branch}
+          vehicle={draft.vehicle}
+          totals={totals}
+          labour={draft.labour}
+        />
+      ) : (
+        <EstimatePrintSheet
+          branch={draft.branch}
+          vehicle={draft.vehicle}
+          totals={totals}
+          labour={draft.labour}
+          remarks={draft.remarks}
+          signatory={draft.signatory}
+          serviceMode={serviceMode}
+        />
+      )}
     </div>
   );
 }
