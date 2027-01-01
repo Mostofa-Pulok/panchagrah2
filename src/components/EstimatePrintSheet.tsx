@@ -1,5 +1,6 @@
 import {
   DEFAULT_TERMS,
+  IN_HOUSE_DEFAULT_ADDRESS,
   IN_HOUSE_DEFAULT_SUBJECT,
   IN_HOUSE_TERMS,
   fmtDec2,
@@ -456,7 +457,7 @@ function InHousePrintSheet({
       <div className="mt-1 text-[11px] leading-[1.45] text-black">
         <div>TO,</div>
         <div className="font-medium">{vehicle.customerName || ''}</div>
-        {vehicle.address.trim() && <div>{vehicle.address.trim()}</div>}
+        <div>{vehicle.address.trim() || IN_HOUSE_DEFAULT_ADDRESS}</div>
       </div>
 
       {/* Centered Subject */}
@@ -478,8 +479,9 @@ function InHousePrintSheet({
           <span className="font-medium">RUNNING KM:</span>{' '}
           <span className="font-normal ml-1">{vehicle.runningKm?.trim() || ''}</span>
         </div>
-        <div>
-          <span className="font-medium">DELIVERY DATE:</span>
+        <div className="truncate">
+          <span className="font-medium">CHASSIS NO:</span>{' '}
+          <span className="font-normal font-mono text-[10.2px] ml-1">{vehicle.chassisNo || ''}</span>
         </div>
       </div>
 

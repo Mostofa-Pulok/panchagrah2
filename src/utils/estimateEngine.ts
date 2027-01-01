@@ -185,6 +185,7 @@ export function formatBillDateDisplay(isoDate: string | undefined): string {
 }
 
 export const IN_HOUSE_DEFAULT_SUBJECT = 'Repair Estimate for Service.';
+export const IN_HOUSE_DEFAULT_ADDRESS = '71, MOHAKHALI C/A, DHAKA-1212';
 
 export const IN_HOUSE_TERMS: string[] = [
   '# Quotation Validity: 07(Seven) days from the date of quotation issue',

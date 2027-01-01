@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import {
   DEFAULT_TERMS,
+  IN_HOUSE_DEFAULT_ADDRESS,
   IN_HOUSE_DEFAULT_SUBJECT,
   IN_HOUSE_TERMS,
   buildEstimatePdfFilename,
@@ -81,7 +82,7 @@ function exportInHouseEstimateToExcel({
   // TO block
   pushMergedRow('TO,');
   pushMergedRow(vehicle.customerName || '');
-  if (vehicle.address.trim()) pushMergedRow(vehicle.address.trim());
+  pushMergedRow(vehicle.address.trim() || IN_HOUSE_DEFAULT_ADDRESS);
   rows.push([]);
 
   // Subject

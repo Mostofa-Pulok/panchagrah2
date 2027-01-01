@@ -22,6 +22,7 @@ import {
   ESTIMATE_BRANCH_PRESETS,
   ESTIMATE_ITEM_GROUPS,
   ESTIMATE_UNIT_TYPES,
+  IN_HOUSE_DEFAULT_ADDRESS,
   IN_HOUSE_DEFAULT_SUBJECT,
   buildEstimateCatalog,
   buildEstimatePdfFilename,
@@ -258,9 +259,20 @@ export function EstimateDashboard({
       ...l,
       discountPct: mode === 'in_house' ? 40 : 0,
     }));
+    const currentAddress = prev.vehicle.address.trim();
+    const nextAddress =
+      mode === 'in_house'
+        ? currentAddress || IN_HOUSE_DEFAULT_ADDRESS
+        : currentAddress === IN_HOUSE_DEFAULT_ADDRESS
+          ? ''
+          : prev.vehicle.address;
     return {
       ...prev,
       serviceMode: mode,
+      vehicle: {
+        ...prev.vehicle,
+        address: nextAddress,
+      },
       parts: nextParts,
       labour: nextLabour,
     };
@@ -1698,7 +1710,11 @@ export function EstimateDashboard({
                       vehicle: { ...prev.vehicle, address: e.target.value },
                     }))
                   }
-                  placeholder="Type customer address..."
+                  placeholder={
+                    isInHouse
+                      ? `Default: ${IN_HOUSE_DEFAULT_ADDRESS}`
+                      : 'Type customer address...'
+                  }
                   className="w-full h-11 md:h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
                 />
               </label>

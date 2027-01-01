@@ -930,11 +930,14 @@ function parseInHouseEstimatePdf(
         if (m) vehicle.model = m[1].trim();
       }
       if (/running\s*km\s*:/i.test(txt)) {
-        const kmMatch = txt.match(/running\s*km\s*:\s*(.*?)(?:\s+delivery\s*date\s*:.*)?$/i);
+        const kmMatch = txt.match(
+          /running\s*km\s*:\s*(.*?)(?:\s+(?:chassis\s*no|delivery\s*date)\s*:.*)?$/i
+        );
         if (kmMatch) vehicle.runningKm = (kmMatch[1] ?? '').trim();
       }
       if (/chassis\s*no\s*:/i.test(txt)) {
-        vehicle.chassisNo = txt.replace(/^chassis\s*no\s*:\s*/i, '').trim();
+        const chMatch = txt.match(/chassis\s*no\s*:\s*(.*)$/i);
+        if (chMatch) vehicle.chassisNo = (chMatch[1] ?? '').trim();
       }
       continue;
     }
