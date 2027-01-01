@@ -1,5 +1,7 @@
 import {
   DEFAULT_TERMS,
+  IN_HOUSE_DEFAULT_SUBJECT,
+  IN_HOUSE_TERMS,
   fmtDec2,
   fmtInt,
   fmtSmartDis,
@@ -9,6 +11,7 @@ import {
   type ComputedEstimateTotals,
   type EstimateBranchInfo,
   type EstimateLabourLine,
+  type EstimateServiceMode,
   type EstimateSignatory,
   type EstimateVehicleInfo,
 } from '../utils/estimateEngine';
@@ -20,7 +23,14 @@ interface EstimatePrintSheetProps {
   labour: EstimateLabourLine[];
   remarks: string;
   signatory: EstimateSignatory;
+  serviceMode?: EstimateServiceMode;
   isPreview?: boolean;
+}
+
+function fmtUnitPrice(value: number): string {
+  if (!Number.isFinite(value) || value === 0) return '0';
+  const rounded = Math.round(value * 100) / 100;
+  return Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(2);
 }
 
 export function EstimatePrintSheet({
@@ -30,11 +40,26 @@ export function EstimatePrintSheet({
   labour,
   remarks,
   signatory,
+  serviceMode = 'paid',
   isPreview = false,
 }: EstimatePrintSheetProps) {
-  const subjectText = vehicle.vehRegNo.trim()
+  if (serviceMode === 'in_house') {
+    return (
+      <InHousePrintSheet
+        branch={branch}
+        vehicle={vehicle}
+        totals={totals}
+        labour={labour}
+        signatory={signatory}
+        isPreview={isPreview}
+      />
+    );
+  }
+
+  const defaultSubject = vehicle.vehRegNo.trim()
     ? `Estimated cost of vehicle repair works ${vehicle.vehRegNo.trim()}`
     : 'Estimated cost of vehicle repair works';
+  const subjectText = vehicle.subject?.trim() || defaultSubject;
 
   const hasSignatory = Boolean(
     signatory.name.trim() || signatory.id.trim() || signatory.desig.trim()
@@ -231,22 +256,46 @@ export function EstimatePrintSheet({
                 <td className="py-1 px-1 text-right tabular-nums">0</td>
               </tr>
             ) : (
-              labour.map((item, idx) => (
-                <tr key={item.id}>
-                  <td className="py-1 px-0.5 text-center tabular-nums">{idx + 1}</td>
-                  <td className="py-1 px-1.5 text-left">{item.description}</td>
-                  <td className="py-1 px-1 text-right tabular-nums">{fmtInt(item.price)}</td>
-                  <td className="py-1 px-1 text-right tabular-nums">{fmtInt(item.price)}</td>
-                </tr>
-              ))
+              labour.map((item, idx) => {
+                const disPct =
+                  Number.isFinite(item.discountPct) && (item.discountPct ?? 0) > 0
+                    ? Math.min(100, item.discountPct ?? 0)
+                    : 0;
+                const priceAfterDis = item.price * (1 - disPct / 100);
+                return (
+                  <tr key={item.id}>
+                    <td className="py-1 px-0.5 text-center tabular-nums">{idx + 1}</td>
+                    <td className="py-1 px-1.5 text-left">
+                      {item.description}
+                      {disPct > 0 && (
+                        <span className="ml-1.5 font-normal text-[7.5px]">
+                          (Dis {fmtSmartDis(disPct)}%)
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-1 px-1 text-right tabular-nums">{fmtInt(item.price)}</td>
+                    <td className="py-1 px-1 text-right tabular-nums">{fmtInt(priceAfterDis)}</td>
+                  </tr>
+                );
+              })
             )}
             <tr className="font-bold">
               <td colSpan={2} className="py-1 px-1 text-right">
                 Total
               </td>
               <td className="py-1 px-1 text-right tabular-nums">{fmtInt(totals.labourTotal)}</td>
-              <td className="py-1 px-1 text-right tabular-nums">{fmtInt(totals.labourTotal)}</td>
+              <td className="py-1 px-1 text-right tabular-nums">{fmtInt(totals.labourAfterDis)}</td>
             </tr>
+            {totals.labourDisAmt > 0 && (
+              <tr className="font-bold">
+                <td colSpan={3} className="py-1 px-1 text-right">
+                  Labour Discount
+                </td>
+                <td className="py-1 px-1 text-right tabular-nums">
+                  -{fmtInt(totals.labourDisAmt)}
+                </td>
+              </tr>
+            )}
             <tr className="font-bold">
               <td colSpan={3} className="py-1 px-1 text-right">
                 Labour VAT 10%
@@ -303,6 +352,272 @@ export function EstimatePrintSheet({
               <div>ID:</div>
               <div>Desig:</div>
             </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Dedicated In-house A4 Estimate format (no Item Code column shown in print/preview;
+ * Item Code is included when exporting to Excel).
+ */
+function InHousePrintSheet({
+  branch,
+  vehicle,
+  totals,
+  labour,
+  signatory,
+  isPreview,
+}: {
+  branch: EstimateBranchInfo;
+  vehicle: EstimateVehicleInfo;
+  totals: ComputedEstimateTotals;
+  labour: EstimateLabourLine[];
+  signatory: EstimateSignatory;
+  isPreview: boolean;
+}) {
+  const flatParts = totals.groupedParts.flatMap((g) => g.lines);
+  const spareSubTotal = totals.partsInclVat;
+  const laborSubTotal = totals.labourTotal;
+  const laborAfterDis = totals.labourAfterDis;
+  const grandTotal = spareSubTotal + laborAfterDis;
+
+  const effectiveDisPct =
+    laborSubTotal > 0 && totals.labourDisAmt > 0
+      ? Math.round((totals.labourDisAmt / laborSubTotal) * 100)
+      : 0;
+
+  const dateOnly = (vehicle.printDate || '').trim().split(' ')[0] || '';
+  const subjectText = vehicle.subject?.trim() || IN_HOUSE_DEFAULT_SUBJECT;
+  const hasSignatory = Boolean(
+    signatory.name.trim() || signatory.id.trim() || signatory.desig.trim()
+  );
+
+  return (
+    <div
+      className={
+        isPreview
+          ? 'bg-white text-black mx-auto w-full max-w-[794px] min-w-[700px] px-10 py-8 border border-slate-300 shadow-sm text-[11px] leading-[1.35]'
+          : 'estimate-print-sheet hidden print:block bg-white text-black px-6 py-4 text-[11px] leading-[1.32]'
+      }
+      style={{ fontFamily: 'Calibri, Arial, Helvetica, sans-serif' }}
+    >
+      {/* Top Letterhead */}
+      <div className="flex items-center justify-between gap-3">
+        {/* Left: Nitol-Niloy Emblem */}
+        <div className="w-[100px] shrink-0 flex flex-col items-center justify-center">
+          <svg
+            viewBox="0 0 80 72"
+            className="w-[46px] h-[40px]"
+            role="img"
+            aria-label="Nitol-Niloy Logo"
+          >
+            <ellipse cx="40" cy="36" rx="28" ry="33" fill="#dc2626" />
+            <ellipse cx="40" cy="36" rx="22.5" ry="27.5" fill="#ffffff" />
+            <path
+              d="M27.5 55V17h6.8l11.5 22.8V17h6.7v38h-6.8L34.2 32.1V55h-6.7Z"
+              fill="#dc2626"
+            />
+          </svg>
+          <span className="text-[8px] font-bold tracking-tight text-[#b91c1c] leading-none mt-0.5 whitespace-nowrap">
+            NITOL-NILOY
+          </span>
+        </div>
+
+        {/* Center: Company Title & Address */}
+        <div className="flex-1 text-center leading-[1.28]">
+          <div className="text-[19px] font-bold text-black tracking-tight">
+            NITOL MOTORS LTD. (SERVICE)
+          </div>
+          <div className="text-[12.5px] font-bold text-black">
+            {branch.addressLine.trim() || '100 Tongi, I/A, Gazipur.'}
+          </div>
+        </div>
+
+        {/* Right: Tata Motors Wordmark */}
+        <div className="w-[130px] shrink-0 text-right pr-1">
+          <div className="text-[13px] font-extrabold tracking-tight leading-none text-black whitespace-nowrap">
+            TATA MOTORS
+          </div>
+          <div className="text-[9px] font-normal mt-0.5 leading-tight text-slate-700 whitespace-nowrap">
+            Connecting Aspirations
+          </div>
+        </div>
+      </div>
+
+      {/* Date (right-aligned) */}
+      <div className="mt-3 text-right text-[11px] font-medium text-black tabular-nums">
+        Date: {dateOnly}
+      </div>
+
+      {/* TO Block */}
+      <div className="mt-1 text-[11px] leading-[1.45] text-black">
+        <div>TO,</div>
+        <div className="font-medium">{vehicle.customerName || ''}</div>
+        {vehicle.address.trim() && <div>{vehicle.address.trim()}</div>}
+      </div>
+
+      {/* Centered Subject */}
+      <div className="mt-3 text-center text-[15px] font-bold text-black">
+        Subject: {subjectText}
+      </div>
+
+      {/* Vehicle Info 2-column Grid */}
+      <div className="mt-3 grid grid-cols-2 gap-x-8 gap-y-1 text-[10.8px] text-black">
+        <div className="truncate">
+          <span className="font-medium">VEH. REG NO:</span>{' '}
+          <span className="font-normal ml-1">{vehicle.vehRegNo || ''}</span>
+        </div>
+        <div className="truncate">
+          <span className="font-medium">MODEL:</span>{' '}
+          <span className="font-normal ml-1">{vehicle.model || ''}</span>
+        </div>
+        <div className="tabular-nums">
+          <span className="font-medium">RUNNING KM:</span>{' '}
+          <span className="font-normal ml-1">{vehicle.runningKm?.trim() || ''}</span>
+        </div>
+        <div>
+          <span className="font-medium">DELIVERY DATE:</span>
+        </div>
+      </div>
+
+      {/* Salutation */}
+      <div className="mt-3 text-[10.8px] leading-[1.4] text-black">
+        <div>Dear Sir,</div>
+        <div>
+          As per your recent query, we submit our offer for approximate repair estimate of the above
+          vehicle.
+        </div>
+      </div>
+
+      {/* Unified Bordered Table (NO Item Code column in In-house print/preview) */}
+      <table className="estimate-print-table mt-2.5 text-[10.5px] leading-[1.28] text-black">
+        <colgroup>
+          <col style={{ width: '7.5%' }} />
+          <col style={{ width: '44.5%' }} />
+          <col style={{ width: '12%' }} />
+          <col style={{ width: '11%' }} />
+          <col style={{ width: '12.5%' }} />
+          <col style={{ width: '12.5%' }} />
+        </colgroup>
+        <tbody>
+          {/* Spare Parts Banner */}
+          <tr className="font-bold text-[11px]" style={{ backgroundColor: '#d9d9d9' }}>
+            <td colSpan={6} className="py-1 px-2 text-center">
+              ESTIMATE OF SPARE PARTS
+            </td>
+          </tr>
+          {/* Table Header */}
+          <tr className="font-bold text-[10px]">
+            <th className="py-1 px-1 text-center">SL.No</th>
+            <th className="py-1 px-1.5 text-center">PARTS DESCRIPTION</th>
+            <th className="py-1 px-1 text-center">UNIT PRICE</th>
+            <th className="py-1 px-1 text-center">QUANTITY</th>
+            <th className="py-1 px-1 text-center">MRP PRICE</th>
+            <th className="py-1 px-1 text-center">REMARKS, IF ANY</th>
+          </tr>
+          {flatParts.length === 0 ? (
+            <tr>
+              <td colSpan={6} className="py-2 text-center text-[10px] text-slate-500">
+                No spare parts added.
+              </td>
+            </tr>
+          ) : (
+            flatParts.map((line, idx) => (
+              <tr key={line.id}>
+                <td className="py-1 px-1 text-center tabular-nums">{idx + 1}</td>
+                <td className="py-1 px-1.5 text-left">{line.description}</td>
+                <td className="py-1 px-1.5 text-right tabular-nums">
+                  {fmtUnitPrice(line.priceInclVat)}
+                </td>
+                <td className="py-1 px-1 text-center tabular-nums">{fmtSmartQty(line.qty)}</td>
+                <td className="py-1 px-1.5 text-right tabular-nums">
+                  {fmtInt(line.amountInclVat)}
+                </td>
+                <td className="py-1 px-1 text-left">&nbsp;</td>
+              </tr>
+            ))
+          )}
+          <tr className="font-bold text-[10.8px]">
+            <td colSpan={4} className="py-1 px-2 text-center">
+              SUB TOTAL (SPARE)
+            </td>
+            <td className="py-1 px-1.5 text-right tabular-nums">{fmtInt(spareSubTotal)}</td>
+            <td />
+          </tr>
+
+          {/* Labor Charge Banner */}
+          <tr className="font-bold text-[11px]" style={{ backgroundColor: '#d9d9d9' }}>
+            <td colSpan={6} className="py-1 px-2 text-center">
+              ESTIMATE OF LABOR CHARGE
+            </td>
+          </tr>
+          {labour.length === 0 ? (
+            <tr>
+              <td className="py-1 px-1 text-center tabular-nums">1</td>
+              <td className="py-1 px-1.5 text-left">&nbsp;</td>
+              <td className="py-1 px-1.5 text-right tabular-nums">0</td>
+              <td className="py-1 px-1 text-center tabular-nums">1</td>
+              <td className="py-1 px-1.5 text-right tabular-nums">0</td>
+              <td className="py-1 px-1 text-left">&nbsp;</td>
+            </tr>
+          ) : (
+            labour.map((item, idx) => (
+              <tr key={item.id}>
+                <td className="py-1 px-1 text-center tabular-nums">{idx + 1}</td>
+                <td className="py-1 px-1.5 text-left">{item.description}</td>
+                <td className="py-1 px-1.5 text-right tabular-nums">{fmtInt(item.price)}</td>
+                <td className="py-1 px-1 text-center tabular-nums">1</td>
+                <td className="py-1 px-1.5 text-right tabular-nums">{fmtInt(item.price)}</td>
+                <td className="py-1 px-1 text-left">&nbsp;</td>
+              </tr>
+            ))
+          )}
+          <tr className="font-bold text-[10.8px]">
+            <td colSpan={4} className="py-1 px-2 text-center">
+              SUB TOTAL (LABOR)
+            </td>
+            <td className="py-1 px-1.5 text-right tabular-nums">{fmtInt(laborSubTotal)}</td>
+            <td />
+          </tr>
+          {totals.labourDisAmt > 0 && (
+            <tr className="font-bold text-[10.8px]">
+              <td colSpan={4} className="py-1 px-2 text-center">
+                SUB TOTAL (LABOR) - {effectiveDisPct}% DISCOUNT
+              </td>
+              <td className="py-1 px-1.5 text-right tabular-nums">{fmtInt(laborAfterDis)}</td>
+              <td />
+            </tr>
+          )}
+          <tr className="font-bold text-[10.8px]">
+            <td colSpan={4} className="py-1.5 px-2 text-center">
+              TOTAL ESTIMATED SPARE &amp; LABOR AMOUNT
+            </td>
+            <td className="py-1.5 px-1.5 text-right tabular-nums">{fmtInt(grandTotal)}</td>
+            <td />
+          </tr>
+        </tbody>
+      </table>
+
+      {/* Terms & Conditions */}
+      <div className="estimate-print-block mt-2.5 text-[10px] leading-[1.45] text-black">
+        <div className="font-bold mb-0.5">Terms &amp; Conditions:</div>
+        <div className="italic space-y-0.5">
+          {IN_HOUSE_TERMS.map((term, idx) => (
+            <div key={idx}>{term}</div>
+          ))}
+        </div>
+
+        <div className="mt-4 space-y-0.5 text-[10.5px]">
+          <div>Best Regards</div>
+          {hasSignatory && (
+            <div className="pt-1 font-medium">
+              {signatory.name.trim() && <div>Name: {signatory.name.trim()}</div>}
+              {signatory.id.trim() && <div>ID: {signatory.id.trim()}</div>}
+              {signatory.desig.trim() && <div>Desig: {signatory.desig.trim()}</div>}
+            </div>
           )}
         </div>
       </div>

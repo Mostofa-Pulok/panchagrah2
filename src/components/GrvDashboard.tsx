@@ -5,10 +5,14 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
+  Lock,
   MapPin,
   Package,
   Printer,
+  ReceiptText,
   Search,
   Square,
   X,
@@ -33,6 +37,12 @@ import {
   type TopSheetHeaderDraft,
   type TopSheetRowDraft,
 } from './GrvTopSheetModal';
+import {
+  buildInitialVoucherDraft,
+  GrvVoucherModal,
+  GrvVoucherPrint,
+  type GrvVoucherDraft,
+} from './GrvVoucherModal';
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -106,7 +116,202 @@ function formatSourceSummary(doc: GrvDocument): string {
   return `${source.sourceName} · No job card no`;
 }
 
-export function GrvDashboard({
+const EXPECTED_GRV_HASH =
+  'adaec15ef2e59c8ee294b926aec163e678b950a4807d5cf94b6e16c42079f0d7';
+const GRV_SESSION_KEY = 'nitol_grv_tab_unlock_v1';
+const GRV_IDLE_TIMEOUT_MS = 60 * 60 * 1000; // 60 minutes idle
+
+interface GrvSessionRecord {
+  token: string;
+  lastActiveAt: number;
+}
+
+function clearGrvSessionUnlock(): void {
+  try {
+    sessionStorage.removeItem(GRV_SESSION_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function isGrvSessionUnlocked(): boolean {
+  try {
+    const raw = sessionStorage.getItem(GRV_SESSION_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as Partial<GrvSessionRecord>;
+    if (
+      parsed &&
+      parsed.token === EXPECTED_GRV_HASH &&
+      typeof parsed.lastActiveAt === 'number' &&
+      Date.now() - parsed.lastActiveAt < GRV_IDLE_TIMEOUT_MS
+    ) {
+      return true;
+    }
+    clearGrvSessionUnlock();
+    return false;
+  } catch {
+    clearGrvSessionUnlock();
+    return false;
+  }
+}
+
+function saveGrvSessionUnlock(): void {
+  try {
+    const payload: GrvSessionRecord = {
+      token: EXPECTED_GRV_HASH,
+      lastActiveAt: Date.now(),
+    };
+    sessionStorage.setItem(GRV_SESSION_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+let lastGrvTouchAt = 0;
+
+/** Refreshes GRV idle timer if currently unlocked and not yet expired (throttled to 15s). */
+export function touchGrvSessionActivity(): void {
+  const now = Date.now();
+  if (now - lastGrvTouchAt < 15_000) return;
+  lastGrvTouchAt = now;
+  if (!isGrvSessionUnlocked()) return;
+  saveGrvSessionUnlock();
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const data = new TextEncoder().encode(value);
+  const digest = await window.crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function GrvLockGate({ onUnlocked }: { onUnlocked: () => void }) {
+  const [pin, setPin] = useState('');
+  const [showPin, setShowPin] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const verifyPin = async (value: string) => {
+    try {
+      const hashed = await sha256Hex(value);
+      if (hashed === EXPECTED_GRV_HASH) {
+        setError(null);
+        saveGrvSessionUnlock();
+        onUnlocked();
+        return;
+      }
+      setError('Incorrect password. Please try again.');
+      setPin('');
+    } catch {
+      setError('Could not verify password in this browser.');
+    }
+  };
+
+  const handleChange = (raw: string) => {
+    const next = raw.replace(/\s+/g, '');
+    setPin(next);
+    if (error) setError(null);
+    if (next.length === 4) {
+      void verifyPin(next);
+    }
+  };
+
+  return (
+    <section className="no-print min-h-[52vh] flex items-center justify-center px-3 py-10">
+      <div className="w-full max-w-sm bg-white border border-slate-200 rounded-xl p-6 sm:p-7 space-y-5 shadow-xs">
+        <div className="flex flex-col items-center text-center space-y-2">
+          <div className="w-11 h-11 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-[#1e40af]">
+            <Lock className="w-5 h-5" aria-hidden="true" />
+          </div>
+          <h2 className="text-lg font-bold tracking-tight text-slate-900">GRV Tab Locked</h2>
+          <p className="text-xs text-slate-500">
+            Enter the password to open GRV Receipts. It opens automatically once entered.
+          </p>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (pin.trim()) void verifyPin(pin.trim());
+          }}
+          className="space-y-3"
+        >
+          <div className="relative">
+            <input
+              id="grv-lock-pin"
+              type={showPin ? 'text' : 'password'}
+              inputMode="numeric"
+              autoComplete="off"
+              autoFocus
+              maxLength={4}
+              value={pin}
+              onChange={(e) => handleChange(e.target.value)}
+              placeholder="••••"
+              aria-label="GRV password"
+              className="w-full h-12 pl-4 pr-11 text-center text-xl font-mono tracking-[0.45em] bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPin((prev) => !prev)}
+              aria-label={showPin ? 'Hide password' : 'Show password'}
+              className="w-9 h-9 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 rounded-md absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+            >
+              {showPin ? (
+                <EyeOff className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <Eye className="w-4 h-4" aria-hidden="true" />
+              )}
+            </button>
+          </div>
+
+          {error && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 text-center"
+            >
+              {error}
+            </div>
+          )}
+        </form>
+
+        <p className="text-[11px] text-slate-400 text-center">
+          Locks after 60 min idle or when the browser is closed.
+        </p>
+      </div>
+    </section>
+  );
+}
+
+export function GrvDashboard(props: GrvDashboardProps) {
+  const [isUnlocked, setIsUnlocked] = useState<boolean>(() => isGrvSessionUnlocked());
+
+  useEffect(() => {
+    if (!isUnlocked) return;
+
+    const checkExpiry = () => {
+      if (!isGrvSessionUnlocked()) {
+        setIsUnlocked(false);
+      }
+    };
+
+    const intervalId = window.setInterval(checkExpiry, 30_000);
+    window.addEventListener('focus', checkExpiry);
+    document.addEventListener('visibilitychange', checkExpiry);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', checkExpiry);
+      document.removeEventListener('visibilitychange', checkExpiry);
+    };
+  }, [isUnlocked]);
+
+  if (!isUnlocked) {
+    return <GrvLockGate onUnlocked={() => setIsUnlocked(true)} />;
+  }
+
+  return <GrvDashboardContent {...props} />;
+}
+
+function GrvDashboardContent({
   workshopName,
   parsedGrv,
   parsedCurrentStock,
@@ -131,7 +336,7 @@ export function GrvDashboard({
   const [selectedGrvs, setSelectedGrvs] = useState<Set<string>>(() => new Set());
   const [printOverrideGrvNos, setPrintOverrideGrvNos] = useState<string[] | null>(null);
   const [printHint, setPrintHint] = useState<string | null>(null);
-  const [printMode, setPrintMode] = useState<'receipts' | 'topsheet'>('receipts');
+  const [printMode, setPrintMode] = useState<'receipts' | 'topsheet' | 'voucher'>('receipts');
   const [topSheetOpen, setTopSheetOpen] = useState(false);
   const [topSheetHeader, setTopSheetHeader] = useState<TopSheetHeaderDraft>({
     branchName: 'PTS Panchagarh',
@@ -140,6 +345,7 @@ export function GrvDashboard({
     headerDate: '',
   });
   const [topSheetRows, setTopSheetRows] = useState<TopSheetRowDraft[]>([]);
+  const [voucherDraft, setVoucherDraft] = useState<GrvVoucherDraft | null>(null);
 
   useEffect(() => {
     const resetPrintMode = () => setPrintMode('receipts');
@@ -378,6 +584,18 @@ export function GrvDashboard({
     const safeBranch = (topSheetHeader.branchName || 'PTS-Panchagarh').replace(/[^a-zA-Z0-9_-]+/g, '-');
     const safePeriod = (topSheetHeader.periodLabel || 'LP').replace(/[^a-zA-Z0-9_-]+/g, '-');
     printWithFilename(`GRV-Top-Sheet-${safeBranch}-${safePeriod}`, 80);
+  };
+
+  const handleOpenVoucher = (doc: GrvDocument) => {
+    setPrintHint(null);
+    setVoucherDraft(buildInitialVoucherDraft(doc, workshopName));
+  };
+
+  const handlePrintVoucher = () => {
+    if (!voucherDraft) return;
+    setPrintMode('voucher');
+    const safeGrv = voucherDraft.grvNo.replace(/[^a-zA-Z0-9_-]+/g, '-');
+    printWithFilename(`Local-Voucher-GRV-${safeGrv}`, 80);
   };
 
   const handlePrintSingle = (grvNo: string) => {
@@ -996,19 +1214,36 @@ export function GrvDashboard({
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handlePrintSingle(doc.grvNo);
-                        }}
-                        title={`Print GRV #${doc.grvNo}`}
-                        aria-label={`Print GRV #${doc.grvNo}`}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 hover:text-[#1e40af] hover:border-blue-200 cursor-pointer shrink-0"
-                      >
-                        <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span className="hidden sm:inline">Print</span>
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {(doc.source.category === 'local_vendor' || purchaseTypeFilter === 'LP') && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenVoucher(doc);
+                            }}
+                            title={`View Local Purchase Voucher (Original Price) for GRV #${doc.grvNo}`}
+                            aria-label={`View Local Purchase Voucher for GRV #${doc.grvNo}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#0e7490] bg-cyan-50 border border-cyan-200 rounded-lg hover:bg-cyan-100 cursor-pointer shrink-0"
+                          >
+                            <ReceiptText className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span className="hidden sm:inline">Voucher</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handlePrintSingle(doc.grvNo);
+                          }}
+                          title={`Print GRV #${doc.grvNo}`}
+                          aria-label={`Print GRV #${doc.grvNo}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 hover:text-[#1e40af] hover:border-blue-200 cursor-pointer shrink-0"
+                        >
+                          <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span className="hidden sm:inline">Print</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
 
@@ -1168,9 +1403,23 @@ export function GrvDashboard({
         />
       )}
 
-      {/* Dedicated A4 Landscape Top Sheet Print View vs Normal Portrait Receipts Print View */}
+      {voucherDraft && (
+        <GrvVoucherModal
+          draft={voucherDraft}
+          onChange={setVoucherDraft}
+          onPrint={handlePrintVoucher}
+          onClose={() => {
+            setVoucherDraft(null);
+            setPrintMode('receipts');
+          }}
+        />
+      )}
+
+      {/* Dedicated A4 Landscape Top Sheet / Local Voucher / Normal Portrait Receipts Print View */}
       {printMode === 'topsheet' ? (
         <GrvTopSheetPrint header={topSheetHeader} rows={topSheetRows} />
+      ) : printMode === 'voucher' && voucherDraft ? (
+        <GrvVoucherPrint draft={voucherDraft} />
       ) : (
       <div className="hidden grv-print-sheet">
         <div className="mb-3 pb-2 border-b border-black flex items-start justify-between gap-4">

@@ -438,6 +438,7 @@ export function detectDefaultTabs(sheetNames: string[]): {
   grvReceiptTab: string;
   alternativeCodeTab: string;
   modelPartsTab: string;
+  pcbuTab: string;
   tongiStockTab: string;
   tongiOpenJobCardTab: string;
   tongiIssueReportTab: string;
@@ -593,6 +594,21 @@ export function detectDefaultTabs(sheetNames: string[]): {
     usedTabs.add(modelPartsMatch);
   }
 
+  const pcbuMatch =
+    findBest(
+      [
+        /^p\s*c\s*b\s*u$/i,
+        /^p\s*c\s*u\s*b$/i,
+        /\bpcbu\b/i,
+        /\bpcub\b/i,
+      ],
+      (name) => usedTabs.has(name)
+    ) || '';
+
+  if (pcbuMatch) {
+    usedTabs.add(pcbuMatch);
+  }
+
   const tongiOpenJobCardMatch = sheetNames.find((name) => {
     if (usedTabs.has(name)) return false;
     const trimmed = name.trim();
@@ -646,6 +662,7 @@ export function detectDefaultTabs(sheetNames: string[]): {
     grvReceiptTab: grvReceiptMatch ?? '',
     alternativeCodeTab: alternativeCodeMatch ?? '',
     modelPartsTab: modelPartsMatch,
+    pcbuTab: pcbuMatch,
     tongiStockTab: tongiStockMatch ?? '',
     tongiOpenJobCardTab: tongiOpenJobCardMatch ?? '',
     tongiIssueReportTab: tongiIssueReportMatch ?? '',

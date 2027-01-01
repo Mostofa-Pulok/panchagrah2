@@ -20,6 +20,10 @@ export interface AlternativeCodeEntry {
   sourceTab?: string;
   flType?: 'F' | 'L' | '';
   stockQty?: number;
+  spdStock?: number;
+  spdTr?: number;
+  kpWh?: number;
+  warehouseStock?: number;
   isLubricant: boolean;
   vatRate: number; // 0.15 or 0.075
   unitType: EstimateUnitType;
@@ -29,12 +33,21 @@ export interface AlternativeCodeEntry {
 export interface ParsedBranchEstimateStock {
   tabName: string;
   entries: AlternativeCodeEntry[];
+  byCode: Map<string, AlternativeCodeEntry[]>;
   headerStatus: HeaderMatchStatus;
+}
+
+export interface AlternativeCodeRowRef {
+  code: string;
+  normalized: string;
+  rowEntry: AlternativeCodeEntry;
 }
 
 export interface ParsedAlternativeCode {
   entries: AlternativeCodeEntry[];
   byCode: Map<string, AlternativeCodeEntry>;
+  /** Maps any valid normalized code in Col B..G to all unique valid codes appearing in the same row(s). */
+  altRowGroups: Map<string, AlternativeCodeRowRef[]>;
   headerStatus: HeaderMatchStatus;
 }
 
@@ -53,6 +66,7 @@ export type EstimateItemGroup =
   | 'Cooling System'
   | 'Fuel System'
   | 'Control & Accelerator System'
+  | 'LUB Item'
   | 'Other';
 
 export const ESTIMATE_ITEM_GROUPS: EstimateItemGroup[] = [
@@ -68,6 +82,7 @@ export const ESTIMATE_ITEM_GROUPS: EstimateItemGroup[] = [
   'Cooling System',
   'Fuel System',
   'Control & Accelerator System',
+  'LUB Item',
   'Other',
 ];
 
@@ -136,10 +151,26 @@ export interface EstimateVehicleInfo {
   customerName: string;
   address: string;
   chassisNo: string;
+  runningKm?: string;
   model: string;
+  subject?: string;
   refNo: string;
   printDate: string;
 }
+
+export const IN_HOUSE_DEFAULT_SUBJECT = 'Repair Estimate for Service.';
+
+export const IN_HOUSE_TERMS: string[] = [
+  '# Quotation Validity: 07(Seven) days from the date of quotation issue',
+  '# Delivery Condition: Vehicle should be collected immediately after the repair. Vehicle will be shifted to nearest stock yard if not collected',
+  '# VAT: Quoted price including VAT & We will provide 6.3 Mushok with bill.',
+  '# Payment: Payment should be made during delivery of vehicle by cash or PO/DD/Online deposit/MICR should be given for clearance',
+  '# Advance: 50% advance payment should be made for major work',
+  '* If required any unforeseen work to complete the job extra amount will be charged.',
+  '# We trust you will confirm your order and give us an opportunity to serve you to the best of our capability.',
+];
+
+export type EstimateServiceMode = 'paid' | 'in_house';
 
 export interface EstimateDraftState {
   branch: EstimateBranchInfo;
@@ -148,6 +179,7 @@ export interface EstimateDraftState {
   labour: EstimateLabourLine[];
   remarks: string;
   signatory: EstimateSignatory;
+  serviceMode?: EstimateServiceMode;
 }
 
 export type EstimateBranchPresetKey = 'panchagarh' | 'tongi';
@@ -330,7 +362,9 @@ export function createEmptyDraft(): EstimateDraftState {
       customerName: '',
       address: '',
       chassisNo: '',
+      runningKm: '',
       model: '',
+      subject: '',
       refNo: generateEstimateRef(now, branchKey),
       printDate: formatEstimatePrintDate(now),
     },
@@ -342,6 +376,7 @@ export function createEmptyDraft(): EstimateDraftState {
       id: '',
       desig: '',
     },
+    serviceMode: 'paid',
   };
 }
 
@@ -359,6 +394,8 @@ export function loadEstimateDraft(): EstimateDraftState {
       vehicle: {
         ...fallback.vehicle,
         ...(parsed.vehicle ?? {}),
+        runningKm: typeof parsed.vehicle?.runningKm === 'string' ? parsed.vehicle.runningKm : '',
+        subject: typeof parsed.vehicle?.subject === 'string' ? parsed.vehicle.subject : '',
         refNo: parsed.vehicle?.refNo || fallback.vehicle.refNo,
         printDate: parsed.vehicle?.printDate || fallback.vehicle.printDate,
       },
@@ -370,6 +407,7 @@ export function loadEstimateDraft(): EstimateDraftState {
         id: parsed.signatory?.id ?? '',
         desig: parsed.signatory?.desig ?? '',
       },
+      serviceMode: parsed.serviceMode === 'in_house' ? 'in_house' : 'paid',
     };
   } catch {
     return fallback;
@@ -409,11 +447,25 @@ function findHeaderIdx(headers: string[], aliases: string[], exactFirst = true):
   return -1;
 }
 
+function findExactHeaderIdx(headers: string[], aliases: string[]): number {
+  const normalized = headers.map(normalizeHeader);
+  for (const alias of aliases) {
+    const target = normalizeHeader(alias);
+    const idx = normalized.indexOf(target);
+    if (idx !== -1) return idx;
+  }
+  return -1;
+}
+
 /**
  * Classifies Tata Motors part code into Estimate group using the 2-digit group code.
  * Standard Tata 12-digit format: XXXX GG XXXXXX (positions 5 & 6, 0-based slice 4..6).
  */
-export function classifyEstimateItemGroup(itemCode: string): EstimateItemGroup {
+export function classifyEstimateItemGroup(
+  itemCode: string,
+  isLubricant = false
+): EstimateItemGroup {
+  if (isLubricant) return 'LUB Item';
   const clean = itemCode.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
   if (clean.length < 6) return 'Other';
   const groupStr = clean.slice(4, 6);
@@ -536,6 +588,31 @@ function parsePriceCell(val: string | undefined): number {
  * If Offer Price > 0 -> uses Offer Price and sets offerStatus = 'Offer'.
  * Else if PTS Price > 0 -> uses PTS Price and sets offerStatus = 'No Offer'.
  */
+const INVALID_ALT_CODE_TOKENS = new Set([
+  '0',
+  '-',
+  'N/A',
+  'NA',
+  'NIL',
+  'NONE',
+  'NULL',
+  '#N/A',
+  '#REF!',
+  '#VALUE!',
+  '#NAME?',
+  '#ERROR!',
+  '#DIV/0!',
+]);
+
+function isValidAltCodeCell(raw: string | undefined): boolean {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return false;
+  if (INVALID_ALT_CODE_TOKENS.has(trimmed.toUpperCase())) return false;
+  const norm = normalizeCode(trimmed);
+  if (!norm || norm === '0') return false;
+  return true;
+}
+
 export function parseAlternativeCodeTab(
   rows: string[][],
   tabName: string,
@@ -546,6 +623,7 @@ export function parseAlternativeCodeTab(
     return {
       entries: [],
       byCode: new Map(),
+      altRowGroups: new Map(),
       headerStatus: {
         tabName,
         headers: [],
@@ -651,20 +729,64 @@ export function parseAlternativeCodeTab(
 
   const entries: AlternativeCodeEntry[] = [];
   const byCode = new Map<string, AlternativeCodeEntry>();
+  const altRowGroupMaps = new Map<string, Map<string, AlternativeCodeRowRef>>();
 
+  // Exact column range for Alternative Code item codes: Col B (index 1) through Col G (index 6)
+  const ALT_CODE_COL_START = 1;
+  const ALT_CODE_COL_END = 6;
   const resolvedItemCol = itemCodeIdx !== -1 ? itemCodeIdx : 1; // fallback col B
 
   for (let i = 0; i < dataRows.length; i++) {
     const r = dataRows[i] || [];
-    const itemCode = (r[resolvedItemCol] ?? '').trim();
-    const altCode = altCodeIdx !== -1 && altCodeIdx !== resolvedItemCol ? (r[altCodeIdx] ?? '').trim() : '';
+
+    // Collect all unique valid item codes across Col B..G (preserving sheet order)
+    const rowCodeMap = new Map<string, string>(); // normalized -> display string
+    for (let c = ALT_CODE_COL_START; c <= ALT_CODE_COL_END; c++) {
+      const cell = (r[c] ?? '').trim();
+      if (!isValidAltCodeCell(cell)) continue;
+      const norm = normalizeCode(cell);
+      if (!norm || rowCodeMap.has(norm)) continue;
+      rowCodeMap.set(norm, cell);
+    }
+
+    const rawItemCell = (r[resolvedItemCol] ?? '').trim();
+    const validPrimaryFromCol = isValidAltCodeCell(rawItemCell) ? rawItemCell : '';
+    const firstRowCode = rowCodeMap.values().next().value ?? '';
+    const itemCode = validPrimaryFromCol || firstRowCode;
+
+    const rawAltCell =
+      altCodeIdx !== -1 && altCodeIdx !== resolvedItemCol ? (r[altCodeIdx] ?? '').trim() : '';
+    const validAltHeaderCell = isValidAltCodeCell(rawAltCell) ? rawAltCell : '';
     const descRaw = descIdx !== -1 ? (r[descIdx] ?? '').trim() : '';
 
-    if (!itemCode && !altCode && !descRaw) continue;
-    // Skip summary/blank rows that have no valid code
+    if (!itemCode && !validAltHeaderCell && rowCodeMap.size === 0 && !descRaw) continue;
+
     const normalizedCode = normalizeCode(itemCode);
+    // Ensure primary/header alt codes are also tracked in rowCodeMap
+    if (normalizedCode && !rowCodeMap.has(normalizedCode)) {
+      rowCodeMap.set(normalizedCode, itemCode);
+    }
+    if (validAltHeaderCell) {
+      const altHeaderNorm = normalizeCode(validAltHeaderCell);
+      if (altHeaderNorm && !rowCodeMap.has(altHeaderNorm)) {
+        rowCodeMap.set(altHeaderNorm, validAltHeaderCell);
+      }
+    }
+
+    if (rowCodeMap.size === 0) continue;
+
+    // Pick first sibling code different from primary itemCode as altCode display hint
+    let altCode = validAltHeaderCell;
+    if (!altCode || normalizeCode(altCode) === normalizedCode) {
+      altCode = '';
+      for (const [norm, display] of rowCodeMap.entries()) {
+        if (norm !== normalizedCode) {
+          altCode = display;
+          break;
+        }
+      }
+    }
     const normalizedAltCode = normalizeCode(altCode);
-    if (!normalizedCode && !normalizedAltCode) continue;
 
     // Prioritize exact Col Q (index 16) for PTS Price and Col T (index 19) for Offer Price
     let ptsPrice = r.length > COL_Q_IDX ? parsePriceCell(r[COL_Q_IDX]) : 0;
@@ -715,7 +837,7 @@ export function parseAlternativeCodeTab(
     const isLubricant = detectIsLubricant(effectiveCode, group, description);
     const vatRate = detectEstimateVatRate(type, fastLocal, isLubricant);
     const unitType = detectEstimateUnitType(effectiveCode, description, isLubricant);
-    const itemGroup = classifyEstimateItemGroup(effectiveCode);
+    const itemGroup = classifyEstimateItemGroup(effectiveCode, isLubricant);
 
     const entry: AlternativeCodeEntry = {
       itemCode: effectiveCode,
@@ -745,6 +867,31 @@ export function parseAlternativeCodeTab(
     if (normalizedAltCode && !byCode.has(normalizedAltCode)) {
       byCode.set(normalizedAltCode, entry);
     }
+
+    // Index every valid code in Col B..G of this row to every other valid code in this row
+    if (rowCodeMap.size > 1) {
+      const rowCodes = Array.from(rowCodeMap.entries());
+      for (const [selfNorm] of rowCodes) {
+        let groupMap = altRowGroupMaps.get(selfNorm);
+        if (!groupMap) {
+          groupMap = new Map<string, AlternativeCodeRowRef>();
+          altRowGroupMaps.set(selfNorm, groupMap);
+        }
+        for (const [otherNorm, otherDisplay] of rowCodes) {
+          if (otherNorm === selfNorm || groupMap.has(otherNorm)) continue;
+          groupMap.set(otherNorm, {
+            code: otherDisplay,
+            normalized: otherNorm,
+            rowEntry: entry,
+          });
+        }
+      }
+    }
+  }
+
+  const altRowGroups = new Map<string, AlternativeCodeRowRef[]>();
+  for (const [k, groupMap] of altRowGroupMaps.entries()) {
+    altRowGroups.set(k, Array.from(groupMap.values()));
   }
 
   const missingColumns: string[] = [];
@@ -755,6 +902,7 @@ export function parseAlternativeCodeTab(
   return {
     entries,
     byCode,
+    altRowGroups,
     headerStatus: {
       tabName,
       headers: headers.filter((h) => h.trim().length > 0),
@@ -782,6 +930,7 @@ export function parseBranchStockForEstimate(
     return {
       tabName,
       entries: [],
+      byCode: new Map(),
       headerStatus: {
         tabName,
         headers: [],
@@ -842,6 +991,10 @@ export function parseBranchStockForEstimate(
   const typeIdx = findHeaderIdx(headers, ['Type', 'Part Type', 'Purchase Type']);
   const qtyIdx = findHeaderIdx(headers, ['Qty', 'Quantity', 'Current Stock', 'Stock Qty', 'Stock']);
   const mrpIdx = findHeaderIdx(headers, ['MRP', 'M.R.P.', 'MRP Price']);
+  const spdStockIdx = findExactHeaderIdx(headers, ['SPD Stock', 'Ob SPD Stock', 'OB SPD', 'SPD']);
+  const spdTrIdx = findExactHeaderIdx(headers, ['SPD TR', 'SPD Transit', 'TR']);
+  const kpWhIdx = findExactHeaderIdx(headers, ['KP WH', 'KP Warehouse', 'KP']);
+  const hasWarehouseCols = spdStockIdx !== -1 || spdTrIdx !== -1 || kpWhIdx !== -1;
 
   // Exact column positions specified by user
   const COL_E_IDX = 4;  // PTS Price (incl. VAT)
@@ -891,6 +1044,13 @@ export function parseBranchStockForEstimate(
 
     const stockQty = resolvedQtyCol < r.length ? parseNumber(r[resolvedQtyCol] ?? '') : 0;
     const safeQty = Number.isFinite(stockQty) ? stockQty : 0;
+    const rawSpd = spdStockIdx !== -1 ? parseNumber(r[spdStockIdx] ?? '') : 0;
+    const rawTr = spdTrIdx !== -1 ? parseNumber(r[spdTrIdx] ?? '') : 0;
+    const rawKp = kpWhIdx !== -1 ? parseNumber(r[kpWhIdx] ?? '') : 0;
+    const spdStock = Number.isFinite(rawSpd) ? rawSpd : 0;
+    const spdTr = Number.isFinite(rawTr) ? rawTr : 0;
+    const kpWh = Number.isFinite(rawKp) ? rawKp : 0;
+    const warehouseStock = hasWarehouseCols ? spdStock + spdTr + kpWh : undefined;
     const mrp = mrpIdx !== -1 ? parsePriceCell(r[mrpIdx]) : 0;
     const group =
       (groupIdx !== -1 ? (r[groupIdx] ?? '').trim() : '') ||
@@ -902,6 +1062,12 @@ export function parseBranchStockForEstimate(
     const existing = byCodeAndFl.get(compositeKey);
     if (existing) {
       existing.stockQty = (existing.stockQty ?? 0) + safeQty;
+      if (hasWarehouseCols) {
+        existing.spdStock = (existing.spdStock ?? 0) + spdStock;
+        existing.spdTr = (existing.spdTr ?? 0) + spdTr;
+        existing.kpWh = (existing.kpWh ?? 0) + kpWh;
+        existing.warehouseStock = (existing.spdStock ?? 0) + (existing.spdTr ?? 0) + (existing.kpWh ?? 0);
+      }
       if (!existing.description && description) existing.description = description;
       if (existing.ptsPrice <= 0 && ptsPrice > 0) {
         existing.ptsPrice = ptsPrice;
@@ -919,7 +1085,7 @@ export function parseBranchStockForEstimate(
     // Lubricants are always 15% VAT (both F and L); otherwise F=15%, L=7.5%
     const vatRate = isLubricant ? 0.15 : flType === 'L' ? 0.075 : 0.15;
     const unitType = detectEstimateUnitType(itemCode || altCode, description, isLubricant);
-    const itemGroup = classifyEstimateItemGroup(itemCode || altCode);
+    const itemGroup = classifyEstimateItemGroup(itemCode || altCode, isLubricant);
 
     const entry: AlternativeCodeEntry = {
       itemCode: itemCode || altCode,
@@ -939,6 +1105,10 @@ export function parseBranchStockForEstimate(
       sourceTab: tabName,
       flType,
       stockQty: safeQty,
+      spdStock: hasWarehouseCols ? spdStock : undefined,
+      spdTr: hasWarehouseCols ? spdTr : undefined,
+      kpWh: hasWarehouseCols ? kpWh : undefined,
+      warehouseStock,
       isLubricant,
       vatRate,
       unitType,
@@ -947,6 +1117,14 @@ export function parseBranchStockForEstimate(
 
     entries.push(entry);
     byCodeAndFl.set(compositeKey, entry);
+  }
+
+  const byCode = new Map<string, AlternativeCodeEntry[]>();
+  for (const entry of entries) {
+    if (!entry.normalizedCode) continue;
+    const list = byCode.get(entry.normalizedCode);
+    if (list) list.push(entry);
+    else byCode.set(entry.normalizedCode, [entry]);
   }
 
   const missingColumns: string[] = [];
@@ -958,6 +1136,7 @@ export function parseBranchStockForEstimate(
   return {
     tabName,
     entries,
+    byCode,
     headerStatus: {
       tabName,
       headers: headers.filter((h) => h.trim().length > 0),
@@ -981,7 +1160,7 @@ function normalizeModelMatchKey(raw: string): string {
 
 /**
  * Parses the "All (Model & Parts)" sheet tab:
- *   Column B (index 1) = Model
+ *   Column B (index 1) = Model (supports single model or comma-separated list of models)
  *   Column C (index 2) = Item Code
  * Supports both repeated model rows and merged Column B cells (resetting on empty rows).
  */
@@ -1000,42 +1179,55 @@ export function parseModelPartsTab(rows: string[][], tabName: string): ParsedMod
     }
   }
 
-  let lastModelKey = '';
+  let lastModelKeys: string[] = [];
   for (let r = startRow; r < rows.length; r++) {
     const row = rows[r];
     if (!row) {
-      lastModelKey = '';
+      lastModelKeys = [];
       continue;
     }
     const rawModel = (row[1] ?? '').trim();
     const rawCode = (row[2] ?? '').trim();
 
     if (!rawModel && !rawCode) {
-      lastModelKey = '';
+      lastModelKeys = [];
       continue;
     }
 
     if (rawModel) {
-      const mKey = normalizeModelMatchKey(rawModel);
-      if (mKey) {
-        lastModelKey = mKey;
+      const parts = rawModel
+        .split(/[,;\n]+/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      const keys: string[] = [];
+      const seenInCell = new Set<string>();
+      for (const part of parts) {
+        const mKey = normalizeModelMatchKey(part);
+        if (!mKey || seenInCell.has(mKey)) continue;
+        seenInCell.add(mKey);
+        keys.push(mKey);
         if (!labelByKey.has(mKey)) {
-          labelByKey.set(mKey, rawModel);
+          labelByKey.set(mKey, part);
         }
+      }
+      if (keys.length > 0) {
+        lastModelKeys = keys;
       }
     }
 
     const codeNorm = normalizeCode(rawCode);
-    if (!lastModelKey || !codeNorm) continue;
+    if (lastModelKeys.length === 0 || !codeNorm) continue;
 
-    let set = byModel.get(lastModelKey);
-    if (!set) {
-      set = new Set<string>();
-      byModel.set(lastModelKey, set);
-    }
-    if (!set.has(codeNorm)) {
-      set.add(codeNorm);
-      linkCount += 1;
+    for (const mKey of lastModelKeys) {
+      let set = byModel.get(mKey);
+      if (!set) {
+        set = new Set<string>();
+        byModel.set(mKey, set);
+      }
+      if (!set.has(codeNorm)) {
+        set.add(codeNorm);
+        linkCount += 1;
+      }
     }
   }
 
@@ -1050,6 +1242,138 @@ export function parseModelPartsTab(rows: string[][], tabName: string): ParsedMod
     modelCount: byModel.size,
     linkCount,
     rawModels,
+  };
+}
+
+const EXCLUDED_MODEL_MATCH_KEYS = new Set(['UNSPECIFIED', 'FT45', 'ALT4000']);
+
+const NAMED_MODEL_FAMILIES: { token: string; label: string; regex: RegExp }[] = [
+  { token: 'SUPERACE', label: 'Super ACE', regex: /\bSUPER\s*ACE\b/ },
+  { token: 'INDIGO', label: 'Indigo', regex: /\bINDIGO\b/ },
+  { token: 'INDICA', label: 'Indica', regex: /\bINDICA\b/ },
+  { token: 'INTRA', label: 'Intra', regex: /\bINTRA\b/ },
+  { token: 'XENON', label: 'Xenon', regex: /\bXENON\b/ },
+  { token: 'SUMO', label: 'Sumo', regex: /\bSUMO\b/ },
+  { token: 'MAGIC', label: 'Magic', regex: /\bMAGIC\b/ },
+  { token: 'VENTURE', label: 'Venture', regex: /\bVENTURE\b/ },
+  { token: 'SAATHI', label: 'Saathi', regex: /\bSAATHI\b/ },
+  { token: 'ACE', label: 'ACE', regex: /\bACE\b/ },
+];
+
+export function extractModelFamily(raw: string): { token: string; label: string } | null {
+  const upper = raw.trim().toUpperCase();
+  if (!upper) return null;
+
+  for (const fam of NAMED_MODEL_FAMILIES) {
+    if (fam.regex.test(upper)) {
+      return { token: fam.token, label: fam.label };
+    }
+  }
+
+  // Match 3- or 4-digit chassis series numbers (e.g. 909, 407, 709, 207, 1109, 2518, 407L)
+  const regex = /(?:^|[^A-Z0-9])(\d{3,4})(?:[A-Z](?![A-Z0-9])|[^0-9A-Z]|$)/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(upper)) !== null) {
+    const numStr = match[1];
+    const num = Number.parseInt(numStr, 10);
+    // Skip obvious calendar years when part of a longer label
+    if (num >= 2005 && num <= 2035 && upper !== numStr) continue;
+    if (num >= 100) {
+      return { token: `NUM_${numStr}`, label: numStr };
+    }
+  }
+
+  return null;
+}
+
+export interface ModelMatchSets {
+  exactCodes: Set<string> | null;
+  similarCodes: Set<string> | null;
+  familyLabel: string | null;
+}
+
+/**
+ * Resolves exact item codes AND similar-model-family item codes (excluding exact hits).
+ * If the user enters a broad family query like "909", "407", "709", "Indigo", or "ACE",
+ * all variant codes in that family are returned as similarCodes so the UI labels them "Similar Model".
+ */
+export function getModelMatchSets(
+  parsed: ParsedModelPartsMap | null,
+  vehicleModel: string
+): ModelMatchSets {
+  if (!parsed || parsed.modelCount === 0) {
+    return { exactCodes: null, similarCodes: null, familyLabel: null };
+  }
+  const trimmed = vehicleModel.trim();
+  const targetKey = normalizeModelMatchKey(trimmed);
+  if (!targetKey) {
+    return { exactCodes: null, similarCodes: null, familyLabel: null };
+  }
+
+  const family = extractModelFamily(trimmed);
+  let exactCodes: Set<string> | null = null;
+
+  const exactDirect = parsed.byModel.get(targetKey);
+  if (exactDirect && exactDirect.size > 0) {
+    exactCodes = exactDirect;
+  } else {
+    // Only do contained-name fallback when input is longer/more specific than a bare family name
+    const isBareFamilyQuery = Boolean(
+      family &&
+        (targetKey === family.token || `NUM_${targetKey}` === family.token)
+    );
+    if (!isBareFamilyQuery) {
+      let bestLen = 0;
+      const containedMatches: string[] = [];
+      for (const key of parsed.byModel.keys()) {
+        if (EXCLUDED_MODEL_MATCH_KEYS.has(key) || key.length < 4) continue;
+        if (targetKey.includes(key)) {
+          if (key.length > bestLen) {
+            bestLen = key.length;
+            containedMatches.length = 0;
+            containedMatches.push(key);
+          } else if (key.length === bestLen) {
+            containedMatches.push(key);
+          }
+        }
+      }
+      if (containedMatches.length > 0) {
+        const merged = new Set<string>();
+        for (const key of containedMatches) {
+          const codes = parsed.byModel.get(key);
+          if (codes) {
+            for (const c of codes) merged.add(c);
+          }
+        }
+        if (merged.size > 0) exactCodes = merged;
+      }
+    }
+  }
+
+  let similarCodes: Set<string> | null = null;
+  if (family) {
+    const mergedSimilar = new Set<string>();
+    for (const m of parsed.rawModels) {
+      if (EXCLUDED_MODEL_MATCH_KEYS.has(m.key)) continue;
+      if (m.key === targetKey && exactCodes) continue;
+      const mFamily = extractModelFamily(m.label);
+      if (!mFamily || mFamily.token !== family.token) continue;
+      const codes = parsed.byModel.get(m.key);
+      if (!codes) continue;
+      for (const c of codes) {
+        if (exactCodes && exactCodes.has(c)) continue;
+        mergedSimilar.add(c);
+      }
+    }
+    if (mergedSimilar.size > 0) {
+      similarCodes = mergedSimilar;
+    }
+  }
+
+  return {
+    exactCodes,
+    similarCodes,
+    familyLabel: family?.label ?? null,
   };
 }
 
@@ -1121,27 +1445,18 @@ export function isModelMatchedItem(
   return false;
 }
 
-function prioritizeByModel(
-  items: AlternativeCodeEntry[],
-  modelCodes?: Set<string> | null
-): AlternativeCodeEntry[] {
-  if (!modelCodes || modelCodes.size === 0) return items;
-  const matched: AlternativeCodeEntry[] = [];
-  const others: AlternativeCodeEntry[] = [];
-  for (const item of items) {
-    if (isModelMatchedItem(item, modelCodes)) {
-      matched.push(item);
-    } else {
-      others.push(item);
-    }
-  }
-  return matched.length > 0 ? [...matched, ...others] : items;
-}
-
 export interface GroupedEstimateSearchResult {
+  modelBranchF: AlternativeCodeEntry[];
+  modelBranchL: AlternativeCodeEntry[];
+  modelAlt: AlternativeCodeEntry[];
+  similarBranchF: AlternativeCodeEntry[];
+  similarBranchL: AlternativeCodeEntry[];
+  similarAlt: AlternativeCodeEntry[];
   branchF: AlternativeCodeEntry[];
   branchL: AlternativeCodeEntry[];
   altMatches: AlternativeCodeEntry[];
+  /** Sibling item codes from Col B..G of matching row(s) in the Alternative Code tab */
+  relatedAltCodes: AlternativeCodeEntry[];
   flat: AlternativeCodeEntry[];
 }
 
@@ -1181,28 +1496,36 @@ function rankSearchMatches(items: AlternativeCodeEntry[], rawQuery: string): Alt
 }
 
 /**
- * Searches Active Branch Stock FIRST (separated into F and L rows),
- * then falls back to Alternative Code for codes NOT found in Branch Stock.
- * When preferredModelCodes is provided, matching items appear first inside each group.
+ * Search priority order:
+ *   1. Exact Selected Model — Active Branch Stock (F then L) -> Alternative Code
+ *   2. Similar Model Family — Active Branch Stock (F then L) -> Alternative Code
+ *   3. Other Items          — Active Branch Stock (F then L) -> Alternative Code
  */
 export function searchEstimateCatalogGrouped(
   query: string,
   branchStock: ParsedBranchEstimateStock | null,
   altCode: ParsedAlternativeCode | null,
-  preferredModelCodes?: Set<string> | null
+  preferredModelCodes?: Set<string> | null,
+  similarModelCodes?: Set<string> | null
 ): GroupedEstimateSearchResult {
   const raw = query.trim();
-  if (!raw) return { branchF: [], branchL: [], altMatches: [], flat: [] };
+  if (!raw) {
+    return {
+      modelBranchF: [],
+      modelBranchL: [],
+      modelAlt: [],
+      similarBranchF: [],
+      similarBranchL: [],
+      similarAlt: [],
+      branchF: [],
+      branchL: [],
+      altMatches: [],
+      relatedAltCodes: [],
+      flat: [],
+    };
+  }
 
   const branchRanked = branchStock ? rankSearchMatches(branchStock.entries, raw) : [];
-  const branchF = prioritizeByModel(
-    branchRanked.filter((e) => e.flType === 'F'),
-    preferredModelCodes
-  ).slice(0, 12);
-  const branchL = prioritizeByModel(
-    branchRanked.filter((e) => e.flType === 'L'),
-    preferredModelCodes
-  ).slice(0, 12);
 
   // Exclude from Alternative Code any code already present in the Branch Stock results
   const foundInBranch = new Set<string>();
@@ -1211,21 +1534,150 @@ export function searchEstimateCatalogGrouped(
     if (e.normalizedAltCode) foundInBranch.add(e.normalizedAltCode);
   }
 
-  const altRanked = altCode ? rankSearchMatches(altCode.entries, raw) : [];
-  const altMatches = prioritizeByModel(
-    altRanked.filter((e) => {
-      if (e.normalizedCode && foundInBranch.has(e.normalizedCode)) return false;
-      if (e.normalizedAltCode && foundInBranch.has(e.normalizedAltCode)) return false;
-      return true;
-    }),
-    preferredModelCodes
-  ).slice(0, 12);
+  const altFiltered = (altCode ? rankSearchMatches(altCode.entries, raw) : []).filter((e) => {
+    if (e.normalizedCode && foundInBranch.has(e.normalizedCode)) return false;
+    if (e.normalizedAltCode && foundInBranch.has(e.normalizedAltCode)) return false;
+    return true;
+  });
+
+  const classify = (item: AlternativeCodeEntry): 'model' | 'similar' | 'other' => {
+    if (isModelMatchedItem(item, preferredModelCodes)) return 'model';
+    if (isModelMatchedItem(item, similarModelCodes)) return 'similar';
+    return 'other';
+  };
+
+  const modelBranchF: AlternativeCodeEntry[] = [];
+  const modelBranchL: AlternativeCodeEntry[] = [];
+  const similarBranchF: AlternativeCodeEntry[] = [];
+  const similarBranchL: AlternativeCodeEntry[] = [];
+  const branchF: AlternativeCodeEntry[] = [];
+  const branchL: AlternativeCodeEntry[] = [];
+
+  for (const e of branchRanked) {
+    const tier = classify(e);
+    if (e.flType === 'F') {
+      if (tier === 'model') modelBranchF.push(e);
+      else if (tier === 'similar') similarBranchF.push(e);
+      else branchF.push(e);
+    } else if (e.flType === 'L') {
+      if (tier === 'model') modelBranchL.push(e);
+      else if (tier === 'similar') similarBranchL.push(e);
+      else branchL.push(e);
+    }
+  }
+
+  const modelAlt: AlternativeCodeEntry[] = [];
+  const similarAlt: AlternativeCodeEntry[] = [];
+  const altMatches: AlternativeCodeEntry[] = [];
+
+  for (const e of altFiltered) {
+    const tier = classify(e);
+    if (tier === 'model') modelAlt.push(e);
+    else if (tier === 'similar') similarAlt.push(e);
+    else altMatches.push(e);
+  }
+
+  const sortInStockFirst = (list: AlternativeCodeEntry[]): AlternativeCodeEntry[] => {
+    const inStock: AlternativeCodeEntry[] = [];
+    const outOfStock: AlternativeCodeEntry[] = [];
+    for (const item of list) {
+      if ((item.stockQty ?? 0) > 0) inStock.push(item);
+      else outOfStock.push(item);
+    }
+    return inStock.length > 0 ? [...inStock, ...outOfStock] : list;
+  };
+
+  const rModelBranchF = sortInStockFirst(modelBranchF).slice(0, 12);
+  const rModelBranchL = sortInStockFirst(modelBranchL).slice(0, 12);
+  const rModelAlt = sortInStockFirst(modelAlt).slice(0, 12);
+  const rSimilarBranchF = sortInStockFirst(similarBranchF).slice(0, 12);
+  const rSimilarBranchL = sortInStockFirst(similarBranchL).slice(0, 12);
+  const rSimilarAlt = sortInStockFirst(similarAlt).slice(0, 12);
+  const rBranchF = sortInStockFirst(branchF).slice(0, 12);
+  const rBranchL = sortInStockFirst(branchL).slice(0, 12);
+  const rAltMatches = sortInStockFirst(altMatches).slice(0, 12);
+
+  // When searching by an item code that appears in Col B..G of Alternative Code,
+  // show ALL other valid codes from that same row(s), labeled "Alternative Code".
+  const normQ = normalizeCode(raw);
+  const relatedAltCodes: AlternativeCodeEntry[] = [];
+  if (normQ && altCode?.altRowGroups.has(normQ)) {
+    const shownCodes = new Set<string>([normQ]);
+    for (const item of [
+      ...rModelBranchF,
+      ...rModelBranchL,
+      ...rModelAlt,
+      ...rSimilarBranchF,
+      ...rSimilarBranchL,
+      ...rSimilarAlt,
+      ...rBranchF,
+      ...rBranchL,
+      ...rAltMatches,
+    ]) {
+      if (item.normalizedCode) shownCodes.add(item.normalizedCode);
+    }
+
+    const refs = altCode.altRowGroups.get(normQ) ?? [];
+    for (const ref of refs) {
+      if (!ref.normalized || shownCodes.has(ref.normalized)) continue;
+      shownCodes.add(ref.normalized);
+
+      // Prefer real Branch Stock F/L entry(ies) so live stock qty, F/L type, & price show
+      const branchHits = branchStock?.byCode.get(ref.normalized);
+      if (branchHits && branchHits.length > 0) {
+        for (const bh of branchHits) {
+          relatedAltCodes.push(bh);
+        }
+        continue;
+      }
+
+      // Next prefer the code's own row in Alternative Code tab (own Col Q / T price & desc)
+      const ownAltEntry = altCode.byCode.get(ref.normalized);
+      if (ownAltEntry && ownAltEntry.normalizedCode === ref.normalized) {
+        relatedAltCodes.push(ownAltEntry);
+        continue;
+      }
+
+      // Otherwise expose the code directly using the matched row's metadata & Col Q / T price
+      const base = ownAltEntry ?? ref.rowEntry;
+      relatedAltCodes.push({
+        ...base,
+        itemCode: ref.code,
+        normalizedCode: ref.normalized,
+        altCode: raw,
+        normalizedAltCode: normQ,
+        source: 'alternative_code',
+        unitType: detectEstimateUnitType(ref.code, base.description, base.isLubricant),
+        itemGroup: classifyEstimateItemGroup(ref.code, base.isLubricant),
+      });
+    }
+  }
+
+  const rRelatedAltCodes = sortInStockFirst(relatedAltCodes).slice(0, 24);
 
   return {
-    branchF,
-    branchL,
-    altMatches,
-    flat: [...branchF, ...branchL, ...altMatches],
+    modelBranchF: rModelBranchF,
+    modelBranchL: rModelBranchL,
+    modelAlt: rModelAlt,
+    similarBranchF: rSimilarBranchF,
+    similarBranchL: rSimilarBranchL,
+    similarAlt: rSimilarAlt,
+    branchF: rBranchF,
+    branchL: rBranchL,
+    altMatches: rAltMatches,
+    relatedAltCodes: rRelatedAltCodes,
+    flat: [
+      ...rModelBranchF,
+      ...rModelBranchL,
+      ...rModelAlt,
+      ...rSimilarBranchF,
+      ...rSimilarBranchL,
+      ...rSimilarAlt,
+      ...rBranchF,
+      ...rBranchL,
+      ...rAltMatches,
+      ...rRelatedAltCodes,
+    ],
   };
 }
 
@@ -1272,7 +1724,7 @@ export function buildEstimateCatalog(
       const isLubricant = detectIsLubricant(s.itemCode, group, s.description);
       const vatRate = detectEstimateVatRate(s.type, s.fastLocal, isLubricant);
       const unitType = detectEstimateUnitType(s.itemCode, s.description, isLubricant);
-      const itemGroup = classifyEstimateItemGroup(s.itemCode);
+      const itemGroup = classifyEstimateItemGroup(s.itemCode, isLubricant);
       const ptsPrice = s.ptsOfferPrice || s.mrp || 0;
 
       const fallbackEntry: AlternativeCodeEntry = {
@@ -1494,6 +1946,8 @@ export interface ComputedEstimateTotals {
   partsVat: number;
   partsInclVat: number;
   labourTotal: number;
+  labourDisAmt: number;
+  labourAfterDis: number;
   labourVat: number;
   labourInclVat: number;
   grandTotalWoVat: number;
@@ -1575,11 +2029,20 @@ export function computeEstimateTotals(
     (s, l) => s + (Number.isFinite(l.price) && l.price > 0 ? l.price : 0),
     0
   );
-  const labourVat = labourTotal * 0.1; // 10% Labour VAT
-  const labourInclVat = labourTotal + labourVat;
+  const labourDisAmt = labour.reduce((s, l) => {
+    const price = Number.isFinite(l.price) && l.price > 0 ? l.price : 0;
+    const pct =
+      Number.isFinite(l.discountPct) && (l.discountPct ?? 0) > 0
+        ? Math.min(100, l.discountPct ?? 0)
+        : 0;
+    return s + price * (pct / 100);
+  }, 0);
+  const labourAfterDis = labourTotal - labourDisAmt;
+  const labourVat = labourAfterDis * 0.1; // 10% Labour VAT after discount
+  const labourInclVat = labourAfterDis + labourVat;
 
   const grandTotalWoVat = partsWoVat + labourTotal;
-  const grandTotalDiscount = partsDisAmt;
+  const grandTotalDiscount = partsDisAmt + labourDisAmt;
   const finalQuotationAmt = partsInclVat + labourInclVat;
 
   return {
@@ -1592,6 +2055,8 @@ export function computeEstimateTotals(
     partsVat,
     partsInclVat,
     labourTotal,
+    labourDisAmt,
+    labourAfterDis,
     labourVat,
     labourInclVat,
     grandTotalWoVat,

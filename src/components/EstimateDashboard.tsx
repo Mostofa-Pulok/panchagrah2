@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ChevronDown,
   Eye,
+  FileSpreadsheet,
   Loader2,
   Pencil,
   Plus,
@@ -19,6 +21,7 @@ import {
   ESTIMATE_BRANCH_PRESETS,
   ESTIMATE_ITEM_GROUPS,
   ESTIMATE_UNIT_TYPES,
+  IN_HOUSE_DEFAULT_SUBJECT,
   buildEstimateCatalog,
   buildEstimatePdfFilename,
   buildVehicleLookupList,
@@ -34,13 +37,13 @@ import {
   fmtSmartQty,
   formatEstimatePrintDate,
   generateEstimateRef,
-  getModelItemCodes,
+  getModelMatchSets,
   getVatLabel,
-  isModelMatchedItem,
   isValidEstimateChassisNo,
   isValidEstimateVehReg,
   loadEstimateDraft,
   normalizeVehRegSearchKey,
+  numberToTakaWords,
   saveBranchInfo,
   saveEstimateDraft,
   searchEstimateCatalogGrouped,
@@ -51,16 +54,27 @@ import {
   type EstimateDraftState,
   type EstimateItemGroup,
   type EstimatePartLine,
+  type EstimateServiceMode,
   type EstimateUnitType,
   type ParsedAlternativeCode,
   type ParsedBranchEstimateStock,
   type ParsedModelPartsMap,
 } from '../utils/estimateEngine';
+import {
+  PCBU_TIER_SHORT_LABELS,
+  getPcbuModelMatch,
+  getPcbuRateForTier,
+  matchPcbuLabourForPart,
+  normalizeLabourKey,
+  type ParsedPcbuData,
+} from '../utils/pcbuEngine';
 import { EstimatePrintSheet } from './EstimatePrintSheet';
+import { exportEstimateToExcel } from '../utils/estimateExcelExport';
 
 interface EstimateDashboardProps {
   parsedAlternativeCode: ParsedAlternativeCode | null;
   parsedModelParts: ParsedModelPartsMap | null;
+  parsedPcbu: ParsedPcbuData | null;
   parsedCurrentStock: ParsedCurrentStock | null;
   panchagarhBranchStock: ParsedBranchEstimateStock | null;
   tongiBranchStock: ParsedBranchEstimateStock | null;
@@ -77,6 +91,7 @@ function makeId(prefix: string): string {
 export function EstimateDashboard({
   parsedAlternativeCode,
   parsedModelParts,
+  parsedPcbu,
   parsedCurrentStock,
   panchagarhBranchStock,
   tongiBranchStock,
@@ -92,11 +107,14 @@ export function EstimateDashboard({
   const [pdfNotice, setPdfNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Vehicle & Chassis lookup autocomplete state
+  // Vehicle, Chassis & Model lookup autocomplete state
   const [vehicleDropdownOpen, setVehicleDropdownOpen] = useState(false);
   const [chassisDropdownOpen, setChassisDropdownOpen] = useState(false);
+  const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
+  const [modelSearchActive, setModelSearchActive] = useState(false);
   const vehicleBoxRef = useRef<HTMLDivElement | null>(null);
   const chassisBoxRef = useRef<HTMLDivElement | null>(null);
+  const modelBoxRef = useRef<HTMLDivElement | null>(null);
 
   // Part quick-add state
   const [partQuery, setPartQuery] = useState('');
@@ -116,6 +134,11 @@ export function EstimateDashboard({
   // Labour quick-add state
   const [labourDesc, setLabourDesc] = useState('');
   const [labourRate, setLabourRate] = useState('');
+  const [autoAddPcbuLabour, setAutoAddPcbuLabour] = useState(true);
+  const [pcbuLabourGroupFilter, setPcbuLabourGroupFilter] = useState('ALL');
+  const [pcbuLabourQuery, setPcbuLabourQuery] = useState('');
+  const [showPcbuGeneralService, setShowPcbuGeneralService] = useState(false);
+  const [showPcbuLabourChart, setShowPcbuLabourChart] = useState(false);
   const labourDescRef = useRef<HTMLInputElement | null>(null);
 
   // Persist draft automatically
@@ -131,6 +154,10 @@ export function EstimateDashboard({
       }
       if (chassisBoxRef.current && !chassisBoxRef.current.contains(e.target as Node)) {
         setChassisDropdownOpen(false);
+      }
+      if (modelBoxRef.current && !modelBoxRef.current.contains(e.target as Node)) {
+        setModelDropdownOpen(false);
+        setModelSearchActive(false);
       }
       if (partBoxRef.current && !partBoxRef.current.contains(e.target as Node)) {
         setPartDropdownOpen(false);
@@ -182,6 +209,63 @@ export function EstimateDashboard({
     () => computeEstimateTotals(draft.parts, draft.labour),
     [draft.parts, draft.labour]
   );
+
+  const serviceMode: EstimateServiceMode = draft.serviceMode === 'in_house' ? 'in_house' : 'paid';
+  const isInHouse = serviceMode === 'in_house';
+  const inHouseFinalAmt = totals.partsInclVat + totals.labourAfterDis;
+  const displayFinalAmt = isInHouse ? inHouseFinalAmt : totals.finalQuotationAmt;
+  const displayInWords = isInHouse
+    ? numberToTakaWords(Math.round(inHouseFinalAmt))
+    : totals.inWords;
+
+  const getEffectiveItemPricing = (
+    item: AlternativeCodeEntry,
+    mode: EstimateServiceMode = serviceMode
+  ): { price: number; offerStatus: 'Offer' | 'No Offer' } => {
+    if (mode === 'in_house') {
+      const pts =
+        item.ptsPrice > 0 ? item.ptsPrice : item.mrp > 0 ? item.mrp : item.activePriceInclVat;
+      return { price: pts, offerStatus: 'No Offer' };
+    }
+    return { price: item.activePriceInclVat, offerStatus: item.offerStatus };
+  };
+
+  const applyServiceModeToDraft = (
+    prev: EstimateDraftState,
+    mode: EstimateServiceMode
+  ): EstimateDraftState => {
+    const nextParts = prev.parts.map((p) => {
+      if (mode === 'in_house') {
+        const pts = p.ptsPriceInclVat > 0 ? p.ptsPriceInclVat : p.priceInclVat;
+        return { ...p, priceInclVat: pts, offerStatus: 'No Offer' as const };
+      }
+      const restored =
+        p.offerPriceInclVat > 0
+          ? p.offerPriceInclVat
+          : p.ptsPriceInclVat > 0
+            ? p.ptsPriceInclVat
+            : p.priceInclVat;
+      return {
+        ...p,
+        priceInclVat: restored,
+        offerStatus: (p.offerPriceInclVat > 0 ? 'Offer' : 'No Offer') as 'Offer' | 'No Offer',
+      };
+    });
+    const nextLabour = prev.labour.map((l) => ({
+      ...l,
+      discountPct: mode === 'in_house' ? 40 : 0,
+    }));
+    return {
+      ...prev,
+      serviceMode: mode,
+      parts: nextParts,
+      labour: nextLabour,
+    };
+  };
+
+  const handleSetServiceMode = (mode: EstimateServiceMode) => {
+    setDraft((prev) => applyServiceModeToDraft(prev, mode));
+  };
 
   const matchingVehicles = useMemo(() => {
     const q = draft.vehicle.vehRegNo.trim().toLowerCase();
@@ -243,35 +327,303 @@ export function EstimateDashboard({
       .slice(0, 12);
   }, [vehicles, draft.vehicle.chassisNo]);
 
-  const activeModelItemCodes = useMemo(
-    () => getModelItemCodes(parsedModelParts, draft.vehicle.model),
+  const allModelOptions = useMemo(() => {
+    const excludedKeys = new Set(['UNSPECIFIED', 'FT45', 'ALT4000']);
+    const byKey = new Map<string, string>();
+    if (parsedModelParts) {
+      for (const m of parsedModelParts.rawModels) {
+        if (!excludedKeys.has(m.key) && !byKey.has(m.key)) {
+          byKey.set(m.key, m.label);
+        }
+      }
+    }
+    if (parsedPcbu) {
+      for (const m of parsedPcbu.rawModels) {
+        if (!excludedKeys.has(m.key) && !byKey.has(m.key)) {
+          byKey.set(m.key, m.label);
+        }
+      }
+    }
+    return Array.from(byKey.entries())
+      .map(([key, label]) => ({ key, label }))
+      .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: 'base' }));
+  }, [parsedModelParts, parsedPcbu]);
+
+  const matchingModelOptions = useMemo(() => {
+    if (!modelSearchActive) return allModelOptions;
+    const raw = draft.vehicle.model.trim().toLowerCase();
+    if (!raw) return allModelOptions;
+    const compactQ = raw.replace(/[^a-z0-9]+/g, '');
+    return allModelOptions.filter((m) => {
+      const labelLower = m.label.toLowerCase();
+      return labelLower.includes(raw) || (compactQ.length >= 2 && m.key.toLowerCase().includes(compactQ));
+    });
+  }, [allModelOptions, draft.vehicle.model, modelSearchActive]);
+
+  const handleClearVehicleInfo = () => {
+    setDraft((prev) =>
+      applyServiceModeToDraft(
+        {
+          ...prev,
+          vehicle: {
+            ...prev.vehicle,
+            vehRegNo: '',
+            customerName: '',
+            address: '',
+            chassisNo: '',
+            runningKm: '',
+            model: '',
+            subject: '',
+          },
+        },
+        'paid'
+      )
+    );
+    setVehicleDropdownOpen(false);
+    setChassisDropdownOpen(false);
+    setModelDropdownOpen(false);
+    setModelSearchActive(false);
+    setShowPcbuGeneralService(false);
+    setShowPcbuLabourChart(false);
+  };
+
+  const modelMatchSets = useMemo(
+    () => getModelMatchSets(parsedModelParts, draft.vehicle.model),
     [parsedModelParts, draft.vehicle.model]
   );
 
-  const groupedPartMatches = useMemo(
-    () =>
-      searchEstimateCatalogGrouped(
-        partQuery,
-        activeBranchStock,
-        parsedAlternativeCode,
-        activeModelItemCodes
-      ),
-    [partQuery, activeBranchStock, parsedAlternativeCode, activeModelItemCodes]
+  const pcbuMatch = useMemo(
+    () => getPcbuModelMatch(parsedPcbu, draft.vehicle.model),
+    [parsedPcbu, draft.vehicle.model]
   );
 
+  const effectiveExactModelCodes = useMemo(() => {
+    if (!pcbuMatch.itemCodes && !modelMatchSets.exactCodes) return null;
+    const merged = new Set<string>();
+    if (pcbuMatch.itemCodes) {
+      for (const c of pcbuMatch.itemCodes) merged.add(c);
+    }
+    if (modelMatchSets.exactCodes) {
+      for (const c of modelMatchSets.exactCodes) merged.add(c);
+    }
+    return merged.size > 0 ? merged : null;
+  }, [pcbuMatch.itemCodes, modelMatchSets.exactCodes]);
+
+  const isPcbuMatchedItem = (item: AlternativeCodeEntry): boolean => {
+    if (!pcbuMatch.itemCodes || pcbuMatch.itemCodes.size === 0) return false;
+    if (item.normalizedCode && pcbuMatch.itemCodes.has(item.normalizedCode)) return true;
+    if (item.normalizedAltCode && pcbuMatch.itemCodes.has(item.normalizedAltCode)) return true;
+    return false;
+  };
+
+  const getPcbuServiceTag = (item: AlternativeCodeEntry): string => {
+    if (!parsedPcbu) return '';
+    if (item.normalizedCode && parsedPcbu.serviceTagByCode.has(item.normalizedCode)) {
+      return parsedPcbu.serviceTagByCode.get(item.normalizedCode) ?? '';
+    }
+    if (item.normalizedAltCode && parsedPcbu.serviceTagByCode.has(item.normalizedAltCode)) {
+      return parsedPcbu.serviceTagByCode.get(item.normalizedAltCode) ?? '';
+    }
+    return '';
+  };
+
+  const groupedPartMatches = useMemo(() => {
+    const raw = searchEstimateCatalogGrouped(
+      partQuery,
+      activeBranchStock,
+      parsedAlternativeCode,
+      effectiveExactModelCodes,
+      modelMatchSets.similarCodes
+    );
+    if (!pcbuMatch.itemCodes || pcbuMatch.itemCodes.size === 0) return raw;
+
+    const sortPcbuFirst = (list: AlternativeCodeEntry[]) => {
+      const pcbu: AlternativeCodeEntry[] = [];
+      const rest: AlternativeCodeEntry[] = [];
+      for (const item of list) {
+        if (
+          (item.normalizedCode && pcbuMatch.itemCodes!.has(item.normalizedCode)) ||
+          (item.normalizedAltCode && pcbuMatch.itemCodes!.has(item.normalizedAltCode))
+        ) {
+          pcbu.push(item);
+        } else {
+          rest.push(item);
+        }
+      }
+      return [...pcbu, ...rest];
+    };
+
+    const modelBranchF = sortPcbuFirst(raw.modelBranchF);
+    const modelBranchL = sortPcbuFirst(raw.modelBranchL);
+    const modelAlt = sortPcbuFirst(raw.modelAlt);
+
+    return {
+      ...raw,
+      modelBranchF,
+      modelBranchL,
+      modelAlt,
+      flat: [
+        ...modelBranchF,
+        ...modelBranchL,
+        ...modelAlt,
+        ...raw.similarBranchF,
+        ...raw.similarBranchL,
+        ...raw.similarAlt,
+        ...raw.branchF,
+        ...raw.branchL,
+        ...raw.altMatches,
+        ...raw.relatedAltCodes,
+      ],
+    };
+  }, [
+    partQuery,
+    activeBranchStock,
+    parsedAlternativeCode,
+    effectiveExactModelCodes,
+    modelMatchSets.similarCodes,
+    pcbuMatch.itemCodes,
+  ]);
+
+  const pcbuGeneralServiceItems = useMemo(() => {
+    if (!pcbuMatch.generalServiceCodes || pcbuMatch.generalServiceCodes.size === 0) return [];
+    const results: AlternativeCodeEntry[] = [];
+    for (const codeNorm of pcbuMatch.generalServiceCodes) {
+      const branchHits = activeBranchStock?.byCode.get(codeNorm);
+      if (branchHits && branchHits.length > 0) {
+        // Prefer F-type row with stock > 0 if both F & L exist
+        const sorted = [...branchHits].sort((a, b) => {
+          const aStock = (a.stockQty ?? 0) > 0 ? 1 : 0;
+          const bStock = (b.stockQty ?? 0) > 0 ? 1 : 0;
+          if (aStock !== bStock) return bStock - aStock;
+          if (a.flType === 'F' && b.flType !== 'F') return -1;
+          if (b.flType === 'F' && a.flType !== 'F') return 1;
+          return 0;
+        });
+        results.push(sorted[0]);
+        continue;
+      }
+      const altHit = parsedAlternativeCode?.byCode.get(codeNorm);
+      if (altHit) {
+        results.push(altHit);
+        continue;
+      }
+      const pcbuRec = parsedPcbu?.partRecords.find((p) => p.normalizedCode === codeNorm);
+      if (pcbuRec) {
+        const desc = pcbuRec.description || pcbuRec.itemCode;
+        const isLub = detectIsLubricant(pcbuRec.itemCode, '', desc);
+        results.push({
+          itemCode: pcbuRec.itemCode,
+          normalizedCode: pcbuRec.normalizedCode,
+          altCode: '',
+          normalizedAltCode: '',
+          description: desc,
+          group: '',
+          type: 'FP',
+          fastLocal: 'F',
+          ptsPrice: 0,
+          offerPrice: 0,
+          mrp: 0,
+          activePriceInclVat: 0,
+          offerStatus: 'No Offer',
+          source: 'manual',
+          isLubricant: isLub,
+          vatRate: 0.15,
+          unitType: detectEstimateUnitType(pcbuRec.itemCode, desc, isLub),
+          itemGroup: classifyEstimateItemGroup(pcbuRec.itemCode, isLub),
+        });
+      }
+    }
+    return results;
+  }, [pcbuMatch.generalServiceCodes, activeBranchStock, parsedAlternativeCode, parsedPcbu]);
+
+  const existingLabourKeySet = useMemo(() => {
+    const set = new Set<string>();
+    for (const l of draft.labour) {
+      set.add(normalizeLabourKey(l.description));
+    }
+    return set;
+  }, [draft.labour]);
+
+  const filteredPcbuLabour = useMemo(() => {
+    if (!parsedPcbu || !pcbuMatch.tier) return [];
+    const q = pcbuLabourQuery.trim().toLowerCase();
+    return parsedPcbu.labourEntries
+      .map((entry) => ({
+        entry,
+        rate: getPcbuRateForTier(entry, pcbuMatch.tier!),
+      }))
+      .filter(({ entry, rate }) => {
+        if (rate <= 0) return false;
+        if (pcbuLabourGroupFilter !== 'ALL' && entry.group !== pcbuLabourGroupFilter) return false;
+        if (q) {
+          return (
+            entry.description.toLowerCase().includes(q) ||
+            entry.group.toLowerCase().includes(q)
+          );
+        }
+        return true;
+      });
+  }, [parsedPcbu, pcbuMatch.tier, pcbuLabourGroupFilter, pcbuLabourQuery]);
+
+  const hasWarehouseData = Boolean(
+    (parsedCurrentStock && parsedCurrentStock.entries.length > 0) ||
+      activeBranchStock?.entries.some((e) => e.warehouseStock !== undefined)
+  );
+
+  const getWarehouseInfo = (
+    item: AlternativeCodeEntry
+  ): { total: number; label: string; tooltip: string } | null => {
+    const formatWh = (spd: number, tr: number, kp: number, total: number) => {
+      const activeParts: string[] = [];
+      if (spd > 0) activeParts.push(`SPD Gazipur: ${fmtSmartQty(spd)}`);
+      if (tr > 0) activeParts.push(`SPD TR VW: ${fmtSmartQty(tr)}`);
+      if (kp > 0) activeParts.push(`Kagospukur W/H: ${fmtSmartQty(kp)}`);
+      return {
+        total,
+        label: activeParts.length > 0 ? activeParts.join(' · ') : total > 0 ? `WH: ${fmtSmartQty(total)}` : 'WH: 0',
+        tooltip: `Warehouse — SPD Gazipur: ${fmtSmartQty(spd)} · SPD TR VW: ${fmtSmartQty(tr)} · Kagospukur W/H: ${fmtSmartQty(kp)}`,
+      };
+    };
+
+    if (item.warehouseStock !== undefined) {
+      return formatWh(item.spdStock ?? 0, item.spdTr ?? 0, item.kpWh ?? 0, item.warehouseStock);
+    }
+    const cs =
+      (item.normalizedCode && parsedCurrentStock?.byCode.get(item.normalizedCode)) || null;
+    if (cs) {
+      return formatWh(cs.spdStock, cs.spdTr, cs.kpWh, cs.totalWarehouseStock);
+    }
+    if (!hasWarehouseData) return null;
+    return {
+      total: 0,
+      label: 'WH: 0',
+      tooltip: 'Not in Warehouse stock (0)',
+    };
+  };
+
   const handleSelectVehicle = (jc: JobCardLookupEntry) => {
-    setDraft((prev) => ({
-      ...prev,
-      vehicle: {
-        ...prev.vehicle,
-        vehRegNo: jc.vehRegNo || prev.vehicle.vehRegNo,
-        customerName: jc.customerName || prev.vehicle.customerName,
-        chassisNo: jc.chassisNo || prev.vehicle.chassisNo,
-        model: jc.model || prev.vehicle.model,
-        // Keep address blank/as manually typed by user
-        address: prev.vehicle.address,
-      },
-    }));
+    setDraft((prev) => {
+      const nextModel = jc.model || prev.vehicle.model;
+      const base: EstimateDraftState = {
+        ...prev,
+        vehicle: {
+          ...prev.vehicle,
+          vehRegNo: jc.vehRegNo || prev.vehicle.vehRegNo,
+          customerName: jc.customerName || prev.vehicle.customerName,
+          chassisNo: jc.chassisNo || prev.vehicle.chassisNo,
+          model: nextModel,
+          // Keep address blank/as manually typed by user
+          address: prev.vehicle.address,
+        },
+      };
+      if (jc.model) {
+        const nextMode: EstimateServiceMode = getPcbuModelMatch(parsedPcbu, jc.model).isPcbuVehicle
+          ? 'in_house'
+          : 'paid';
+        return applyServiceModeToDraft(base, nextMode);
+      }
+      return base;
+    });
     setVehicleDropdownOpen(false);
     setChassisDropdownOpen(false);
   };
@@ -324,6 +676,29 @@ export function EstimateDashboard({
     }, 60);
   };
 
+  const handleExportExcel = () => {
+    try {
+      const nextPrintDate = formatEstimatePrintDate(new Date());
+      setDraft((prev) => ({
+        ...prev,
+        vehicle: { ...prev.vehicle, printDate: nextPrintDate },
+      }));
+      const fileName = exportEstimateToExcel({
+        branch: draft.branch,
+        vehicle: { ...draft.vehicle, printDate: nextPrintDate },
+        totals,
+        labour: draft.labour,
+        remarks: draft.remarks,
+        signatory: draft.signatory,
+        serviceMode,
+      });
+      setPdfNotice({ type: 'ok', text: `Downloaded Excel: ${fileName}` });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not export Excel file.';
+      setPdfNotice({ type: 'err', text: `Excel export failed: ${message}` });
+    }
+  };
+
   const handleUploadPdf = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -347,6 +722,7 @@ export function EstimateDashboard({
 
       setDraft((prev) => ({
         branch: result.draft.branch || prev.branch,
+        serviceMode: 'paid',
         vehicle: {
           ...prev.vehicle,
           ...result.draft.vehicle,
@@ -391,15 +767,16 @@ export function EstimateDashboard({
 
   const appendPartFromCatalog = (item: AlternativeCodeEntry, qtyNum: number) => {
     const safeQty = Number.isFinite(qtyNum) && qtyNum > 0 ? qtyNum : 1;
+    const pricing = getEffectiveItemPricing(item);
     const newLine: EstimatePartLine = {
       id: makeId('part'),
       partNo: item.itemCode,
       description: item.description || item.itemCode,
       groupName: item.itemGroup,
       unitType: item.unitType,
-      offerStatus: item.offerStatus,
+      offerStatus: pricing.offerStatus,
       qty: safeQty,
-      priceInclVat: item.activePriceInclVat,
+      priceInclVat: pricing.price,
       ptsPriceInclVat: item.ptsPrice,
       offerPriceInclVat: item.offerPrice,
       vatRate: item.vatRate,
@@ -409,10 +786,49 @@ export function EstimateDashboard({
       rawType: item.type || item.fastLocal,
     };
 
-    setDraft((prev) => ({
-      ...prev,
-      parts: [...prev.parts, newLine],
-    }));
+    // Intelligently auto-match PCBU labour when a Passenger Car tier is active
+    let autoLabourNote = '';
+    const matchedLabour =
+      autoAddPcbuLabour && pcbuMatch.tier && parsedPcbu
+        ? matchPcbuLabourForPart(
+            {
+              itemCode: item.itemCode,
+              description: item.description || item.itemCode,
+              isLubricant: item.isLubricant,
+              itemGroup: item.itemGroup,
+            },
+            parsedPcbu,
+            pcbuMatch.tier,
+            existingLabourKeySet
+          )
+        : null;
+
+    setDraft((prev) => {
+      const nextParts = [...prev.parts, newLine];
+      if (!matchedLabour) return { ...prev, parts: nextParts };
+      const dupExists = prev.labour.some(
+        (l) => normalizeLabourKey(l.description) === normalizeLabourKey(matchedLabour.entry.description)
+      );
+      if (dupExists) return { ...prev, parts: nextParts };
+      const labDisPct = prev.serviceMode === 'in_house' ? 40 : 0;
+      return {
+        ...prev,
+        parts: nextParts,
+        labour: [
+          ...prev.labour,
+          {
+            id: makeId('lab'),
+            description: matchedLabour.entry.description,
+            price: matchedLabour.rate,
+            discountPct: labDisPct,
+          },
+        ],
+      };
+    });
+
+    if (matchedLabour) {
+      autoLabourNote = ` · Auto-added labour: ${matchedLabour.entry.description} (৳${fmtInt(matchedLabour.rate)}${isInHouse ? ', 40% Dis.' : ''})`;
+    }
 
     setPartQuery('');
     setPartQty('1');
@@ -425,13 +841,85 @@ export function EstimateDashboard({
         ? `${item.sourceTab || activeBranchPreset.stockSourceLabel}${item.flType ? ` · ${item.flType}-Type` : ''}`
         : item.source === 'alternative_code'
           ? 'Alternative Code'
-          : 'Current Stock';
+          : item.source === 'manual'
+            ? 'PCBU Sheet'
+            : 'Current Stock';
     setPartNotice(
-      item.activePriceInclVat > 0
-        ? `Added ${item.itemCode} (${sourceLabel}) · ${item.offerStatus} · ৳${fmtInt(item.activePriceInclVat)} (incl. ${item.vatRate === 0.075 ? '7.5%' : '15%'} VAT)`
-        : `Added ${item.itemCode} (${sourceLabel}) — price not found in sheet, please type Price below.`
+      pricing.price > 0
+        ? `Added ${item.itemCode} (${sourceLabel}) · ${pricing.offerStatus} · ৳${fmtInt(pricing.price)} (incl. ${item.vatRate === 0.075 ? '7.5%' : '15%'} VAT)${autoLabourNote}`
+        : `Added ${item.itemCode} (${sourceLabel}) — price not found in sheet, please type Price below.${autoLabourNote}`
     );
     window.setTimeout(() => partInputRef.current?.focus(), 0);
+  };
+
+  const handleAddAllPcbuGeneralService = () => {
+    if (pcbuGeneralServiceItems.length === 0) return;
+    const addedLabours: string[] = [];
+
+    setDraft((prev) => {
+      const mode: EstimateServiceMode = prev.serviceMode === 'in_house' ? 'in_house' : 'paid';
+      const labDisPct = mode === 'in_house' ? 40 : 0;
+      const existingPartCodes = new Set(prev.parts.map((p) => normalizeCode(p.partNo)));
+      const nextParts = [...prev.parts];
+      const nextLabour = [...prev.labour];
+      const labourKeys = new Set(nextLabour.map((l) => normalizeLabourKey(l.description)));
+
+      for (const item of pcbuGeneralServiceItems) {
+        if (existingPartCodes.has(item.normalizedCode)) continue;
+        existingPartCodes.add(item.normalizedCode);
+        const pricing = getEffectiveItemPricing(item, mode);
+        nextParts.push({
+          id: makeId('part'),
+          partNo: item.itemCode,
+          description: item.description || item.itemCode,
+          groupName: item.itemGroup,
+          unitType: item.unitType,
+          offerStatus: pricing.offerStatus,
+          qty: 1,
+          priceInclVat: pricing.price,
+          ptsPriceInclVat: item.ptsPrice,
+          offerPriceInclVat: item.offerPrice,
+          vatRate: item.vatRate,
+          discountPct: 0,
+          priceSource: item.source,
+          isLubricant: item.isLubricant,
+          rawType: item.type || item.fastLocal,
+        });
+
+        if (autoAddPcbuLabour && pcbuMatch.tier && parsedPcbu) {
+          const m = matchPcbuLabourForPart(
+            {
+              itemCode: item.itemCode,
+              description: item.description || item.itemCode,
+              isLubricant: item.isLubricant,
+              itemGroup: item.itemGroup,
+            },
+            parsedPcbu,
+            pcbuMatch.tier,
+            labourKeys
+          );
+          if (m) {
+            labourKeys.add(normalizeLabourKey(m.entry.description));
+            nextLabour.push({
+              id: makeId('lab'),
+              description: m.entry.description,
+              price: m.rate,
+              discountPct: labDisPct,
+            });
+            addedLabours.push(m.entry.description);
+          }
+        }
+      }
+
+      return { ...prev, parts: nextParts, labour: nextLabour };
+    });
+
+    setShowPcbuGeneralService(false);
+    setPartNotice(
+      addedLabours.length > 0
+        ? `Added General Service items · Auto-added labour: ${addedLabours.join(', ')}`
+        : 'Added General Service items to Estimate.'
+    );
   };
 
   const handleQuickAddPart = () => {
@@ -446,7 +934,14 @@ export function EstimateDashboard({
     if (!raw) return;
 
     const norm = normalizeCode(raw);
-    const branchAll = [...groupedPartMatches.branchF, ...groupedPartMatches.branchL];
+    const branchAll = [
+      ...groupedPartMatches.modelBranchF,
+      ...groupedPartMatches.modelBranchL,
+      ...groupedPartMatches.similarBranchF,
+      ...groupedPartMatches.similarBranchL,
+      ...groupedPartMatches.branchF,
+      ...groupedPartMatches.branchL,
+    ];
     const exactBranch = branchAll.filter(
       (item) => norm && (item.normalizedCode === norm || (item.normalizedAltCode && item.normalizedAltCode === norm))
     );
@@ -466,34 +961,43 @@ export function EstimateDashboard({
       return;
     }
 
-    if (branchAll.length === 1) {
+    if (branchAll.length === 1 && groupedPartMatches.relatedAltCodes.length === 0) {
       appendPartFromCatalog(branchAll[0], qtyNum);
       return;
     }
-    if (branchAll.length > 1) {
+    if (branchAll.length > 1 || (branchAll.length === 1 && groupedPartMatches.relatedAltCodes.length > 0)) {
       setPartDropdownOpen(true);
       setPartNotice(
-        `${branchAll.length} matches found in ${activeBranchPreset.stockSourceLabel} — select an item from the list.`
+        groupedPartMatches.relatedAltCodes.length > 0
+          ? `Found item and ${groupedPartMatches.relatedAltCodes.length} Alternative Code${groupedPartMatches.relatedAltCodes.length === 1 ? '' : 's'} — select an item from the list.`
+          : `${branchAll.length} matches found in ${activeBranchPreset.stockSourceLabel} — select an item from the list.`
       );
       return;
     }
 
     // No branch stock matches — fall back to Alternative Code
-    const exactAlt = groupedPartMatches.altMatches.filter(
+    const altAll = [
+      ...groupedPartMatches.modelAlt,
+      ...groupedPartMatches.similarAlt,
+      ...groupedPartMatches.altMatches,
+    ];
+    const exactAlt = altAll.filter(
       (item) => norm && (item.normalizedCode === norm || (item.normalizedAltCode && item.normalizedAltCode === norm))
     );
-    if (exactAlt.length === 1) {
+    if (exactAlt.length === 1 && groupedPartMatches.relatedAltCodes.length === 0) {
       appendPartFromCatalog(exactAlt[0], qtyNum);
       return;
     }
-    if (groupedPartMatches.altMatches.length === 1) {
-      appendPartFromCatalog(groupedPartMatches.altMatches[0], qtyNum);
+    if (altAll.length === 1 && groupedPartMatches.relatedAltCodes.length === 0) {
+      appendPartFromCatalog(altAll[0], qtyNum);
       return;
     }
-    if (groupedPartMatches.altMatches.length > 1) {
+    if (altAll.length > 0 || groupedPartMatches.relatedAltCodes.length > 0) {
       setPartDropdownOpen(true);
       setPartNotice(
-        `${groupedPartMatches.altMatches.length} matches found in Alternative Code — select an item from the list.`
+        groupedPartMatches.relatedAltCodes.length > 0
+          ? `Found ${altAll.length + groupedPartMatches.relatedAltCodes.length} Alternative Code matches — select an item from the list.`
+          : `${altAll.length} matches found in Alternative Code — select an item from the list.`
       );
       return;
     }
@@ -515,7 +1019,7 @@ export function EstimateDashboard({
     const isLub = manualType === 'LUB' || detectIsLubricant(code, '', desc);
     const vatRate = manualType === 'L' && !isLub ? 0.075 : 0.15;
     const unitType = detectEstimateUnitType(code, desc, isLub);
-    const groupName = classifyEstimateItemGroup(code);
+    const groupName = classifyEstimateItemGroup(code, isLub);
 
     const newLine: EstimatePartLine = {
       id: makeId('part'),
@@ -572,6 +1076,7 @@ export function EstimateDashboard({
           id: makeId('lab'),
           description: desc || 'Labour Charge',
           price: rate > 0 ? rate : 0,
+          discountPct: prev.serviceMode === 'in_house' ? 40 : 0,
         },
       ],
     }));
@@ -768,6 +1273,16 @@ export function EstimateDashboard({
 
             <button
               type="button"
+              onClick={handleExportExcel}
+              title="Download this Estimate as an Excel (.xlsx) file"
+              className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+              Excel
+            </button>
+
+            <button
+              type="button"
               onClick={handlePrint}
               className="inline-flex items-center gap-1.5 h-9 px-4 text-xs sm:text-sm font-medium text-white bg-[#1e40af] rounded-lg hover:bg-[#1e3a8a] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
@@ -821,21 +1336,29 @@ export function EstimateDashboard({
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4">
-          <div className="text-xs font-medium text-slate-500">Labour + 10% VAT</div>
+          <div className="text-xs font-medium text-slate-500">
+            {isInHouse ? 'Labor (After Dis.)' : 'Labour + 10% VAT'}
+          </div>
           <div className="text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-            ৳{fmtInt(totals.labourInclVat)}
+            ৳{fmtInt(isInHouse ? totals.labourAfterDis : totals.labourInclVat)}
           </div>
           <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-            Base ৳{fmtInt(totals.labourTotal)} · VAT ৳{fmtInt(totals.labourVat)}
+            {isInHouse
+              ? totals.labourDisAmt > 0
+                ? `Gross ৳${fmtInt(totals.labourTotal)} · Dis -৳${fmtInt(totals.labourDisAmt)}`
+                : `Base ৳${fmtInt(totals.labourTotal)} · No separate VAT`
+              : totals.labourDisAmt > 0
+                ? `After Dis ৳${fmtInt(totals.labourAfterDis)} (-${fmtInt(totals.labourDisAmt)}) · VAT ৳${fmtInt(totals.labourVat)}`
+                : `Base ৳${fmtInt(totals.labourTotal)} · VAT ৳${fmtInt(totals.labourVat)}`}
           </div>
         </div>
 
         <div className="bg-white border border-[#1e40af]/30 rounded-xl p-3.5 sm:p-4">
           <div className="text-xs font-semibold text-[#1e40af]">Final Quotation Amt</div>
           <div className="text-xl sm:text-2xl font-bold font-mono tabular-nums text-slate-900 mt-0.5">
-            ৳{fmtInt(totals.finalQuotationAmt)}
+            ৳{fmtInt(displayFinalAmt)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5 truncate" title={totals.inWords}>
+          <div className="text-[11px] text-slate-500 mt-0.5 truncate" title={displayInWords}>
             Dis ৳{fmtInt(totals.grandTotalDiscount)} · Incl. VAT
           </div>
         </div>
@@ -851,6 +1374,7 @@ export function EstimateDashboard({
             labour={draft.labour}
             remarks={draft.remarks}
             signatory={draft.signatory}
+            serviceMode={serviceMode}
             isPreview
           />
         </section>
@@ -923,17 +1447,70 @@ export function EstimateDashboard({
 
           {/* Step 1: Vehicle & Customer */}
           <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
-            <div>
-              <h2 className="text-sm sm:text-base font-semibold text-slate-900">
-                1. Vehicle &amp; Customer Info
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Search by Vehicle Reg. No or Chassis No to auto-fill details from{' '}
-                <strong className="font-medium text-slate-700">
-                  {activeBranchPreset.jobCardSourceLabel}
-                </strong>
-                .
-              </p>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm sm:text-base font-semibold text-slate-900">
+                  1. Vehicle &amp; Customer Info
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Search by Vehicle Reg. No or Chassis No to auto-fill details from{' '}
+                  <strong className="font-medium text-slate-700">
+                    {activeBranchPreset.jobCardSourceLabel}
+                  </strong>
+                  .
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
+                <div
+                  role="group"
+                  aria-label="Service type"
+                  className="inline-flex items-center p-0.5 bg-slate-100 border border-slate-200 rounded-lg"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={!isInHouse}
+                    onClick={() => handleSetServiceMode('paid')}
+                    className={`h-7 px-2.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      !isInHouse
+                        ? 'bg-[#1e40af] text-white shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Paid Service
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={isInHouse}
+                    onClick={() => handleSetServiceMode('in_house')}
+                    className={`h-7 px-2.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      isInHouse
+                        ? 'bg-teal-700 text-white shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    In-house
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleClearVehicleInfo}
+                  disabled={
+                    !draft.vehicle.vehRegNo &&
+                    !draft.vehicle.customerName &&
+                    !draft.vehicle.address &&
+                    !draft.vehicle.chassisNo &&
+                    !draft.vehicle.runningKm &&
+                    !draft.vehicle.model &&
+                    !draft.vehicle.subject &&
+                    !isInHouse
+                  }
+                  title="Clear Vehicle Reg. No, Customer Name, Address, Chassis No and Model"
+                  className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-red-50 hover:text-red-700 hover:border-red-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shrink-0 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  Reset
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
@@ -1091,21 +1668,166 @@ export function EstimateDashboard({
                 )}
               </div>
 
-              <label className="block">
-                <span className="block text-xs font-medium text-slate-700 mb-1">Model</span>
-                <input
-                  type="text"
-                  value={draft.vehicle.model}
-                  onChange={(e) =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      vehicle: { ...prev.vehicle, model: e.target.value },
-                    }))
-                  }
-                  placeholder="Auto-filled from JobCard"
-                  className="w-full h-11 md:h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
-                />
-              </label>
+              {/* Running KM (between Chassis No and Model — shown for In-house estimate) */}
+              {isInHouse && (
+                <label className="block">
+                  <span className="block text-xs font-medium text-slate-700 mb-1">
+                    Running KM
+                  </span>
+                  <input
+                    id="estimate-running-km"
+                    type="text"
+                    inputMode="numeric"
+                    value={draft.vehicle.runningKm ?? ''}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        vehicle: { ...prev.vehicle, runningKm: e.target.value },
+                      }))
+                    }
+                    placeholder="e.g. 77402"
+                    className="w-full h-11 md:h-10 px-3 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-teal-700"
+                  />
+                </label>
+              )}
+
+              {/* Model Searchable Clickable Dropdown (Shared across all branches from All (Model & Parts) Col B) */}
+              <div ref={modelBoxRef} className="relative">
+                <label
+                  htmlFor="estimate-model"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Model
+                </label>
+                <div className="relative">
+                  <Search
+                    className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="estimate-model"
+                    type="text"
+                    value={draft.vehicle.model}
+                    onClick={() => {
+                      setModelSearchActive(false);
+                      setModelDropdownOpen(true);
+                    }}
+                    onFocus={() => {
+                      setModelSearchActive(false);
+                      setModelDropdownOpen(true);
+                    }}
+                    onChange={(e) => {
+                      const nextModel = e.target.value;
+                      setDraft((prev) => {
+                        const wasPcbu = getPcbuModelMatch(parsedPcbu, prev.vehicle.model).isPcbuVehicle;
+                        const nowPcbu = getPcbuModelMatch(parsedPcbu, nextModel).isPcbuVehicle;
+                        const base: EstimateDraftState = {
+                          ...prev,
+                          vehicle: { ...prev.vehicle, model: nextModel },
+                        };
+                        if (nowPcbu && !wasPcbu) return applyServiceModeToDraft(base, 'in_house');
+                        if (!nowPcbu && wasPcbu) return applyServiceModeToDraft(base, 'paid');
+                        return base;
+                      });
+                      setModelSearchActive(true);
+                      setModelDropdownOpen(true);
+                    }}
+                    placeholder={
+                      allModelOptions.length > 0
+                        ? `Select or search model (${allModelOptions.length})`
+                        : 'Auto-filled from JobCard'
+                    }
+                    autoComplete="off"
+                    className="w-full h-11 md:h-10 pl-9 pr-9 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e40af]"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Toggle model list"
+                    onClick={() => {
+                      setModelSearchActive(false);
+                      setModelDropdownOpen((open) => !open);
+                    }}
+                    className="w-8 h-8 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 absolute right-1 top-1/2 -translate-y-1/2 rounded cursor-pointer"
+                  >
+                    <ChevronDown
+                      className={`w-4 h-4 transition-transform ${
+                        modelDropdownOpen ? 'rotate-180 text-[#1e40af]' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </button>
+                </div>
+                {modelDropdownOpen && (
+                  <div className="absolute z-30 left-0 right-0 mt-1 max-h-64 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg divide-y divide-slate-100">
+                    {allModelOptions.length === 0 ? (
+                      <div className="px-3 py-3 text-xs text-slate-500">
+                        No models loaded yet from &ldquo;All (Model &amp; Parts)&rdquo; tab (Column B).
+                      </div>
+                    ) : matchingModelOptions.length === 0 ? (
+                      <div className="px-3 py-3 text-xs text-slate-500">
+                        No matching model found.
+                      </div>
+                    ) : (
+                      matchingModelOptions.map((m) => {
+                        const isCurrent =
+                          draft.vehicle.model.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '') ===
+                          m.key;
+                        return (
+                          <button
+                            key={m.key}
+                            type="button"
+                            onClick={() => {
+                              setDraft((prev) => {
+                                const nextMode: EstimateServiceMode = getPcbuModelMatch(
+                                  parsedPcbu,
+                                  m.label
+                                ).isPcbuVehicle
+                                  ? 'in_house'
+                                  : 'paid';
+                                return applyServiceModeToDraft(
+                                  {
+                                    ...prev,
+                                    vehicle: { ...prev.vehicle, model: m.label },
+                                  },
+                                  nextMode
+                                );
+                              });
+                              setModelDropdownOpen(false);
+                              setModelSearchActive(false);
+                            }}
+                            className={`w-full text-left px-3 py-2 transition-colors flex items-center gap-2 cursor-pointer ${
+                              isCurrent ? 'bg-blue-50 text-[#1e40af]' : 'hover:bg-blue-50/70 text-slate-900'
+                            }`}
+                          >
+                            <span className="text-xs font-medium truncate">{m.label}</span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {isInHouse && (
+                <label className="block md:col-span-2 lg:col-span-2">
+                  <span className="block text-xs font-medium text-slate-700 mb-1">
+                    Subject (Optional)
+                  </span>
+                  <input
+                    id="estimate-subject"
+                    type="text"
+                    value={draft.vehicle.subject ?? ''}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        vehicle: { ...prev.vehicle, subject: e.target.value },
+                      }))
+                    }
+                    placeholder={`Default: ${IN_HOUSE_DEFAULT_SUBJECT}`}
+                    className="w-full h-11 md:h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-teal-700"
+                  />
+                </label>
+              )}
 
               <div>
                 <div className="flex items-center justify-between mb-1">
@@ -1137,21 +1859,138 @@ export function EstimateDashboard({
 
           {/* Step 2: Spare Parts Details */}
           <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm sm:text-base font-semibold text-slate-900">
                   2. A. Spare Parts Details
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Searches <strong className="font-medium text-slate-700">{activeBranchPreset.stockSourceLabel}</strong> first (Col G: F/L only · Col E: PTS · Col M: Offer for F only), then falls back to <strong className="font-medium text-slate-700">Alternative Code</strong> (Col Q / T).
-                  {activeModelItemCodes && activeModelItemCodes.size > 0 && draft.vehicle.model.trim() && (
-                    <span className="ml-1.5 text-emerald-700 font-medium">
-                      · Showing {draft.vehicle.model.trim()} items first
-                    </span>
-                  )}
+                  Searches <strong className="font-medium text-slate-700">{activeBranchPreset.stockSourceLabel}</strong> first (Col G: F/L only · Col E: PTS · Col M: Offer for F only), then falls back to <strong className="font-medium text-slate-700">Alternative Code</strong> (Col B–G codes · Col Q / T price).
+                  {draft.vehicle.model.trim() &&
+                    (pcbuMatch.itemCodes && pcbuMatch.itemCodes.size > 0 ? (
+                      <span className="ml-1.5 text-teal-700 font-medium">
+                        · Showing PCBU ({draft.vehicle.model.trim()}) items first
+                      </span>
+                    ) : modelMatchSets.exactCodes && modelMatchSets.exactCodes.size > 0 ? (
+                      <span className="ml-1.5 text-emerald-700 font-medium">
+                        · Showing {draft.vehicle.model.trim()} items first
+                      </span>
+                    ) : modelMatchSets.similarCodes && modelMatchSets.similarCodes.size > 0 ? (
+                      <span className="ml-1.5 text-amber-700 font-medium">
+                        · Showing Similar Model ({modelMatchSets.familyLabel || draft.vehicle.model.trim()}) items first
+                      </span>
+                    ) : null)}
                 </p>
               </div>
+              {pcbuGeneralServiceItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowPcbuGeneralService((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 h-8 px-3 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    showPcbuGeneralService
+                      ? 'bg-sky-700 text-white border-sky-700'
+                      : 'bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100'
+                  }`}
+                >
+                  General Service ({pcbuGeneralServiceItems.length})
+                </button>
+              )}
             </div>
+
+            {showPcbuGeneralService && pcbuGeneralServiceItems.length > 0 && (
+              <div className="border border-sky-200 rounded-lg bg-sky-50/40 overflow-hidden">
+                <div className="px-3.5 py-2.5 bg-sky-700 text-white flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold">
+                    General Service Parts · {draft.vehicle.model.trim()}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleAddAllPcbuGeneralService}
+                    className="h-7 px-3 rounded bg-white text-sky-800 text-[11px] font-semibold hover:bg-sky-50 cursor-pointer"
+                  >
+                    + Add All General Service
+                  </button>
+                </div>
+                <div className="divide-y divide-sky-100 max-h-72 overflow-y-auto bg-white">
+                  {pcbuGeneralServiceItems.map((item, idx) => {
+                    const wh = getWarehouseInfo(item);
+                    const qty = item.stockQty ?? 0;
+                    const gsPricing = getEffectiveItemPricing(item);
+                    const alreadyAdded = draft.parts.some(
+                      (p) => normalizeCode(p.partNo) === item.normalizedCode
+                    );
+                    return (
+                      <div
+                        key={`gs_${item.normalizedCode}_${idx}`}
+                        className="px-3.5 py-2.5 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold font-mono text-slate-900">
+                            <span>{item.itemCode}</span>
+                            {item.flType && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                  item.flType === 'F'
+                                    ? 'bg-blue-100 text-[#1e40af]'
+                                    : 'bg-amber-100 text-amber-900'
+                                }`}
+                              >
+                                {item.flType}
+                              </span>
+                            )}
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold font-sans bg-sky-100 text-sky-800">
+                              General Service
+                            </span>
+                            {item.source === 'branch_stock' && (
+                              <span
+                                className={`text-[10px] font-sans tabular-nums ${
+                                  qty > 0
+                                    ? 'font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-px rounded'
+                                    : 'font-medium text-slate-400'
+                                }`}
+                              >
+                                Stock {fmtSmartQty(qty)}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-slate-600 truncate mt-0.5">
+                            {item.description || '—'}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          <div className="text-right">
+                            <div className="text-xs font-bold font-mono tabular-nums text-[#1e40af]">
+                              {gsPricing.price > 0 ? `৳${fmtInt(gsPricing.price)}` : 'No price'}
+                            </div>
+                            {wh && (
+                              <div
+                                title={wh.tooltip}
+                                className={`text-[10px] font-mono tabular-nums ${
+                                  wh.total > 0 ? 'font-bold text-emerald-700' : 'text-slate-400'
+                                }`}
+                              >
+                                {wh.label}
+                              </div>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => appendPartFromCatalog(item, 1)}
+                            className={`h-8 px-2.5 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                              alreadyAdded
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : 'bg-[#1e40af] text-white hover:bg-[#1e3a8a]'
+                            }`}
+                          >
+                            {alreadyAdded ? 'Added' : '+ Add'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Fast Add Bar */}
             <div className="grid grid-cols-1 md:grid-cols-[1fr_110px_auto] gap-2.5 items-end">
@@ -1224,106 +2063,352 @@ export function EstimateDashboard({
                   />
                 </div>
 
-                {partDropdownOpen && groupedPartMatches.flat.length > 0 && (
-                  <div className="absolute z-30 left-0 right-0 mt-1 max-h-96 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg">
-                    {(groupedPartMatches.branchF.length > 0 ||
-                      groupedPartMatches.branchL.length > 0) && (
-                      <div>
-                        <div className="sticky top-0 z-10 px-3 py-2 bg-slate-900 text-white text-[11px] font-semibold flex items-center justify-between gap-2">
-                          <span>
-                            {activeBranchPreset.label} · {activeBranchPreset.stockSourceLabel}
-                          </span>
-                          <span className="font-mono text-slate-300 font-normal">
-                            {groupedPartMatches.branchF.length} F · {groupedPartMatches.branchL.length} L
-                          </span>
-                        </div>
+                {partDropdownOpen && groupedPartMatches.flat.length > 0 && (() => {
+                  const hasModelHits =
+                    groupedPartMatches.modelBranchF.length > 0 ||
+                    groupedPartMatches.modelBranchL.length > 0 ||
+                    groupedPartMatches.modelAlt.length > 0;
+                  const hasSimilarHits =
+                    groupedPartMatches.similarBranchF.length > 0 ||
+                    groupedPartMatches.similarBranchL.length > 0 ||
+                    groupedPartMatches.similarAlt.length > 0;
+                  const hasPrioritizedHits = hasModelHits || hasSimilarHits;
+                  const modelLabel = draft.vehicle.model.trim() || 'Selected Model';
+                  const similarLabel = modelMatchSets.familyLabel
+                    ? `Similar Model (${modelMatchSets.familyLabel})`
+                    : 'Similar Model';
 
-                        {groupedPartMatches.branchF.length > 0 && (
-                          <div>
-                            <div className="px-3 py-1 bg-blue-50 border-y border-blue-100 text-[11px] font-semibold text-[#1e40af]">
-                              F-Type (Col E PTS · Col M Offer)
-                            </div>
-                            <div className="divide-y divide-slate-100">
-                              {groupedPartMatches.branchF.map((item, idx) => {
-                                const flatIdx = idx;
-                                return (
+                  const mbfOffset = 0;
+                  const mblOffset = groupedPartMatches.modelBranchF.length;
+                  const maOffset = mblOffset + groupedPartMatches.modelBranchL.length;
+                  const sbfOffset = maOffset + groupedPartMatches.modelAlt.length;
+                  const sblOffset = sbfOffset + groupedPartMatches.similarBranchF.length;
+                  const saOffset = sblOffset + groupedPartMatches.similarBranchL.length;
+                  const bfOffset = saOffset + groupedPartMatches.similarAlt.length;
+                  const blOffset = bfOffset + groupedPartMatches.branchF.length;
+                  const altOffset = blOffset + groupedPartMatches.branchL.length;
+                  const relAltOffset = altOffset + groupedPartMatches.altMatches.length;
+
+                  return (
+                    <div className="absolute z-30 left-0 right-0 mt-1 max-h-96 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg">
+                      {/* 1. Selected Model — Active Branch Stock */}
+                      {(groupedPartMatches.modelBranchF.length > 0 ||
+                        groupedPartMatches.modelBranchL.length > 0) && (
+                        <div>
+                          <div className="sticky top-0 z-10 px-3 py-2 bg-emerald-800 text-white text-[11px] font-semibold flex items-center justify-between gap-2">
+                            <span className="truncate">
+                              {modelLabel} · {activeBranchPreset.stockSourceLabel}
+                            </span>
+                            <span className="font-mono text-emerald-100 font-normal shrink-0">
+                              {groupedPartMatches.modelBranchF.length} F · {groupedPartMatches.modelBranchL.length} L
+                            </span>
+                          </div>
+
+                          {groupedPartMatches.modelBranchF.length > 0 && (
+                            <div>
+                              <div className="px-3 py-1 bg-blue-50 border-y border-blue-100 text-[11px] font-semibold text-[#1e40af]">
+                                F-Type (Col E PTS · Col M Offer)
+                              </div>
+                              <div className="divide-y divide-slate-100">
+                                {groupedPartMatches.modelBranchF.map((item, idx) => (
                                   <PartSearchOptionRow
-                                    key={`bf_${item.normalizedCode}_${item.flType}_${idx}`}
+                                    key={`mbf_${item.normalizedCode}_${item.flType}_${idx}`}
                                     item={item}
-                                    active={flatIdx === activePartIdx}
-                                    modelMatch={isModelMatchedItem(item, activeModelItemCodes)}
+                                    active={mbfOffset + idx === activePartIdx}
+                                    matchTier={isPcbuMatchedItem(item) ? 'pcbu' : 'model'}
+                                    serviceTag={getPcbuServiceTag(item)}
+                                    warehouseInfo={getWarehouseInfo(item)}
+                                    isInHouse={isInHouse}
                                     onSelect={() =>
                                       appendPartFromCatalog(item, Number.parseFloat(partQty) || 1)
                                     }
                                   />
-                                );
-                              })}
+                                ))}
+                              </div>
                             </div>
-                          </div>
-                        )}
+                          )}
 
-                        {groupedPartMatches.branchL.length > 0 && (
-                          <div>
-                            <div className="px-3 py-1 bg-amber-50 border-y border-amber-100 text-[11px] font-semibold text-amber-900">
-                              L-Type (Col E PTS Only · No Offer)
-                            </div>
-                            <div className="divide-y divide-slate-100">
-                              {groupedPartMatches.branchL.map((item, idx) => {
-                                const flatIdx = groupedPartMatches.branchF.length + idx;
-                                return (
+                          {groupedPartMatches.modelBranchL.length > 0 && (
+                            <div>
+                              <div className="px-3 py-1 bg-amber-50 border-y border-amber-100 text-[11px] font-semibold text-amber-900">
+                                L-Type (Col E PTS Only · No Offer)
+                              </div>
+                              <div className="divide-y divide-slate-100">
+                                {groupedPartMatches.modelBranchL.map((item, idx) => (
                                   <PartSearchOptionRow
-                                    key={`bl_${item.normalizedCode}_${item.flType}_${idx}`}
+                                    key={`mbl_${item.normalizedCode}_${item.flType}_${idx}`}
                                     item={item}
-                                    active={flatIdx === activePartIdx}
-                                    modelMatch={isModelMatchedItem(item, activeModelItemCodes)}
+                                    active={mblOffset + idx === activePartIdx}
+                                    matchTier={isPcbuMatchedItem(item) ? 'pcbu' : 'model'}
+                                    serviceTag={getPcbuServiceTag(item)}
+                                    warehouseInfo={getWarehouseInfo(item)}
+                                    isInHouse={isInHouse}
                                     onSelect={() =>
                                       appendPartFromCatalog(item, Number.parseFloat(partQty) || 1)
                                     }
                                   />
-                                );
-                              })}
+                                ))}
+                              </div>
                             </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {groupedPartMatches.altMatches.length > 0 && (
-                      <div>
-                        <div className="sticky top-0 z-10 px-3 py-2 bg-slate-100 border-t border-slate-200 text-slate-800 text-[11px] font-semibold flex items-center justify-between gap-2">
-                          <span>
-                            {groupedPartMatches.branchF.length > 0 ||
-                            groupedPartMatches.branchL.length > 0
-                              ? 'Alternative Code (Fallback · Col Q / T)'
-                              : 'Alternative Code (Not in Branch Stock · Col Q / T)'}
-                          </span>
-                          <span className="font-mono text-slate-500 font-normal">
-                            {groupedPartMatches.altMatches.length}
-                          </span>
+                          )}
                         </div>
-                        <div className="divide-y divide-slate-100">
-                          {groupedPartMatches.altMatches.map((item, idx) => {
-                            const flatIdx =
-                              groupedPartMatches.branchF.length +
-                              groupedPartMatches.branchL.length +
-                              idx;
-                            return (
+                      )}
+
+                      {/* 2. Selected Model — Alternative Code */}
+                      {groupedPartMatches.modelAlt.length > 0 && (
+                        <div>
+                          <div className="sticky top-0 z-10 px-3 py-2 bg-emerald-100 border-t border-emerald-200 text-emerald-950 text-[11px] font-semibold flex items-center justify-between gap-2">
+                            <span className="truncate">
+                              {modelLabel} · Alternative Code (Col Q / T)
+                            </span>
+                            <span className="font-mono text-emerald-800 font-normal shrink-0">
+                              {groupedPartMatches.modelAlt.length}
+                            </span>
+                          </div>
+                          <div className="divide-y divide-slate-100">
+                            {groupedPartMatches.modelAlt.map((item, idx) => (
                               <PartSearchOptionRow
-                                key={`alt_${item.normalizedCode}_${idx}`}
+                                key={`malt_${item.normalizedCode}_${idx}`}
                                 item={item}
-                                active={flatIdx === activePartIdx}
-                                modelMatch={isModelMatchedItem(item, activeModelItemCodes)}
+                                active={maOffset + idx === activePartIdx}
+                                matchTier={isPcbuMatchedItem(item) ? 'pcbu' : 'model'}
+                                serviceTag={getPcbuServiceTag(item)}
+                                warehouseInfo={getWarehouseInfo(item)}
+                                isInHouse={isInHouse}
                                 onSelect={() =>
                                   appendPartFromCatalog(item, Number.parseFloat(partQty) || 1)
                                 }
                               />
-                            );
-                          })}
+                            ))}
+                          </div>
                         </div>
-                      </div>
-                    )}
-                  </div>
-                )}
+                      )}
+
+                      {/* 3. Similar Model Family — Active Branch Stock */}
+                      {(groupedPartMatches.similarBranchF.length > 0 ||
+                        groupedPartMatches.similarBranchL.length > 0) && (
+                        <div>
+                          <div className="sticky top-0 z-10 px-3 py-2 bg-amber-700 text-white text-[11px] font-semibold flex items-center justify-between gap-2">
+                            <span className="truncate">
+                              {similarLabel} · {activeBranchPreset.stockSourceLabel}
+                            </span>
+                            <span className="font-mono text-amber-100 font-normal shrink-0">
+                              {groupedPartMatches.similarBranchF.length} F · {groupedPartMatches.similarBranchL.length} L
+                            </span>
+                          </div>
+
+                          {groupedPartMatches.similarBranchF.length > 0 && (
+                            <div>
+                              <div className="px-3 py-1 bg-blue-50 border-y border-blue-100 text-[11px] font-semibold text-[#1e40af]">
+                                F-Type (Col E PTS · Col M Offer)
+                              </div>
+                              <div className="divide-y divide-slate-100">
+                                {groupedPartMatches.similarBranchF.map((item, idx) => (
+                                  <PartSearchOptionRow
+                                    key={`sbf_${item.normalizedCode}_${item.flType}_${idx}`}
+                                    item={item}
+                                    active={sbfOffset + idx === activePartIdx}
+                                    matchTier="similar"
+                                    serviceTag={getPcbuServiceTag(item)}
+                                    warehouseInfo={getWarehouseInfo(item)}
+                                    isInHouse={isInHouse}
+                                    onSelect={() =>
+                                      appendPartFromCatalog(item, Number.parseFloat(partQty) || 1)
+                                    }
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {groupedPartMatches.similarBranchL.length > 0 && (
+                            <div>
+                              <div className="px-3 py-1 bg-amber-50 border-y border-amber-100 text-[11px] font-semibold text-amber-900">
+                                L-Type (Col E PTS Only · No Offer)
+                              </div>
+                              <div className="divide-y divide-slate-100">
+                                {groupedPartMatches.similarBranchL.map((item, idx) => (
+                                  <PartSearchOptionRow
+                                    key={`sbl_${item.normalizedCode}_${item.flType}_${idx}`}
+                                    item={item}
+                                    active={sblOffset + idx === activePartIdx}
+                                    matchTier="similar"
+                                    serviceTag={getPcbuServiceTag(item)}
+                                    warehouseInfo={getWarehouseInfo(item)}
+                                    isInHouse={isInHouse}
+                                    onSelect={() =>
+                                      appendPartFromCatalog(item, Number.parseFloat(partQty) || 1)
+                                    }
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* 4. Similar Model Family — Alternative Code */}
+                      {groupedPartMatches.similarAlt.length > 0 && (
+                        <div>
+                          <div className="sticky top-0 z-10 px-3 py-2 bg-amber-100 border-t border-amber-200 text-amber-950 text-[11px] font-semibold flex items-center justify-between gap-2">
+                            <span className="truncate">
+                              {similarLabel} · Alternative Code (Col Q / T)
+                            </span>
+                            <span className="font-mono text-amber-800 font-normal shrink-0">
+                              {groupedPartMatches.similarAlt.length}
+                            </span>
+                          </div>
+                          <div className="divide-y divide-slate-100">
+                            {groupedPartMatches.similarAlt.map((item, idx) => (
+                              <PartSearchOptionRow
+                                key={`salt_${item.normalizedCode}_${idx}`}
+                                item={item}
+                                active={saOffset + idx === activePartIdx}
+                                matchTier="similar"
+                                serviceTag={getPcbuServiceTag(item)}
+                                warehouseInfo={getWarehouseInfo(item)}
+                                isInHouse={isInHouse}
+                                onSelect={() =>
+                                  appendPartFromCatalog(item, Number.parseFloat(partQty) || 1)
+                                }
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* 5. Other Items — Active Branch Stock */}
+                      {(groupedPartMatches.branchF.length > 0 ||
+                        groupedPartMatches.branchL.length > 0) && (
+                        <div>
+                          <div className="sticky top-0 z-10 px-3 py-2 bg-slate-900 text-white text-[11px] font-semibold flex items-center justify-between gap-2">
+                            <span>
+                              {hasPrioritizedHits
+                                ? `Other Items · ${activeBranchPreset.stockSourceLabel}`
+                                : `${activeBranchPreset.label} · ${activeBranchPreset.stockSourceLabel}`}
+                            </span>
+                            <span className="font-mono text-slate-300 font-normal">
+                              {groupedPartMatches.branchF.length} F · {groupedPartMatches.branchL.length} L
+                            </span>
+                          </div>
+
+                          {groupedPartMatches.branchF.length > 0 && (
+                            <div>
+                              <div className="px-3 py-1 bg-blue-50 border-y border-blue-100 text-[11px] font-semibold text-[#1e40af]">
+                                F-Type (Col E PTS · Col M Offer)
+                              </div>
+                              <div className="divide-y divide-slate-100">
+                                {groupedPartMatches.branchF.map((item, idx) => (
+                                  <PartSearchOptionRow
+                                    key={`bf_${item.normalizedCode}_${item.flType}_${idx}`}
+                                    item={item}
+                                    active={bfOffset + idx === activePartIdx}
+                                    matchTier="none"
+                                    serviceTag={getPcbuServiceTag(item)}
+                                    warehouseInfo={getWarehouseInfo(item)}
+                                    isInHouse={isInHouse}
+                                    onSelect={() =>
+                                      appendPartFromCatalog(item, Number.parseFloat(partQty) || 1)
+                                    }
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {groupedPartMatches.branchL.length > 0 && (
+                            <div>
+                              <div className="px-3 py-1 bg-amber-50 border-y border-amber-100 text-[11px] font-semibold text-amber-900">
+                                L-Type (Col E PTS Only · No Offer)
+                              </div>
+                              <div className="divide-y divide-slate-100">
+                                {groupedPartMatches.branchL.map((item, idx) => (
+                                  <PartSearchOptionRow
+                                    key={`bl_${item.normalizedCode}_${item.flType}_${idx}`}
+                                    item={item}
+                                    active={blOffset + idx === activePartIdx}
+                                    matchTier="none"
+                                    serviceTag={getPcbuServiceTag(item)}
+                                    warehouseInfo={getWarehouseInfo(item)}
+                                    isInHouse={isInHouse}
+                                    onSelect={() =>
+                                      appendPartFromCatalog(item, Number.parseFloat(partQty) || 1)
+                                    }
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* 6. Other Items — Alternative Code */}
+                      {groupedPartMatches.altMatches.length > 0 && (
+                        <div>
+                          <div className="sticky top-0 z-10 px-3 py-2 bg-slate-100 border-t border-slate-200 text-slate-800 text-[11px] font-semibold flex items-center justify-between gap-2">
+                            <span>
+                              {hasPrioritizedHits
+                                ? 'Other Items · Alternative Code (Col Q / T)'
+                                : groupedPartMatches.branchF.length > 0 ||
+                                    groupedPartMatches.branchL.length > 0
+                                  ? 'Alternative Code (Fallback · Col Q / T)'
+                                  : 'Alternative Code (Not in Branch Stock · Col Q / T)'}
+                            </span>
+                            <span className="font-mono text-slate-500 font-normal">
+                              {groupedPartMatches.altMatches.length}
+                            </span>
+                          </div>
+                          <div className="divide-y divide-slate-100">
+                            {groupedPartMatches.altMatches.map((item, idx) => (
+                              <PartSearchOptionRow
+                                key={`alt_${item.normalizedCode}_${idx}`}
+                                item={item}
+                                active={altOffset + idx === activePartIdx}
+                                matchTier="none"
+                                serviceTag={getPcbuServiceTag(item)}
+                                warehouseInfo={getWarehouseInfo(item)}
+                                isInHouse={isInHouse}
+                                onSelect={() =>
+                                  appendPartFromCatalog(item, Number.parseFloat(partQty) || 1)
+                                }
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* 7. Sibling Alternative Codes from Col B–G of matching Alternative Code row */}
+                      {groupedPartMatches.relatedAltCodes.length > 0 && (
+                        <div>
+                          <div className="sticky top-0 z-10 px-3 py-2 bg-violet-700 text-white text-[11px] font-semibold flex items-center justify-between gap-2">
+                            <span className="truncate">
+                              Alternative Code
+                            </span>
+                            <span className="font-mono text-violet-100 font-normal shrink-0">
+                              {groupedPartMatches.relatedAltCodes.length}
+                            </span>
+                          </div>
+                          <div className="divide-y divide-slate-100">
+                            {groupedPartMatches.relatedAltCodes.map((item, idx) => (
+                              <PartSearchOptionRow
+                                key={`relalt_${item.normalizedCode}_${item.flType || 'a'}_${idx}`}
+                                item={item}
+                                active={relAltOffset + idx === activePartIdx}
+                                matchTier="alt"
+                                serviceTag={getPcbuServiceTag(item)}
+                                warehouseInfo={getWarehouseInfo(item)}
+                                isInHouse={isInHouse}
+                                onSelect={() =>
+                                  appendPartFromCatalog(item, Number.parseFloat(partQty) || 1)
+                                }
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               <label className="block">
@@ -1636,14 +2721,158 @@ export function EstimateDashboard({
 
           {/* Step 3: Labour Charge Details */}
           <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
-            <div>
-              <h2 className="text-sm sm:text-base font-semibold text-slate-900">
-                3. B. Labour Charge Details
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Enter job description &amp; rate (W/O VAT). Labour VAT 10% is calculated automatically.
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="text-sm sm:text-base font-semibold text-slate-900">
+                  3. B. Labour Charge Details
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Enter job description &amp; rate (W/O VAT). Labour VAT 10% is calculated automatically.
+                  {pcbuMatch.tier && (
+                    <span className="ml-1.5 text-teal-700 font-medium">
+                      · PCBU Rate: {PCBU_TIER_SHORT_LABELS[pcbuMatch.tier]}
+                    </span>
+                  )}
+                </p>
+              </div>
+              {pcbuMatch.tier && parsedPcbu && parsedPcbu.labourCount > 0 && (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowPcbuLabourChart((v) => !v)}
+                    aria-expanded={showPcbuLabourChart}
+                    className={`inline-flex items-center gap-1.5 h-8 px-3 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      showPcbuLabourChart
+                        ? 'bg-teal-700 text-white border-teal-700'
+                        : 'bg-teal-50 text-teal-800 border-teal-200 hover:bg-teal-100'
+                    }`}
+                  >
+                    Labour Chart ({filteredPcbuLabour.length})
+                  </button>
+                  <label className="inline-flex items-center gap-2 h-8 text-xs font-medium text-teal-900 bg-teal-50 border border-teal-200 px-3 rounded-lg cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={autoAddPcbuLabour}
+                      onChange={(e) => setAutoAddPcbuLabour(e.target.checked)}
+                      className="accent-teal-700 w-3.5 h-3.5 cursor-pointer"
+                    />
+                    Auto-add labour from parts
+                  </label>
+                </div>
+              )}
             </div>
+
+            {showPcbuLabourChart && pcbuMatch.tier && parsedPcbu && parsedPcbu.labourCount > 0 && (
+              <div className="border border-teal-200 rounded-lg bg-teal-50/30 overflow-hidden">
+                <div className="px-3.5 py-2.5 bg-teal-800 text-white flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold">
+                    PCBU Labour Rate Chart · {PCBU_TIER_SHORT_LABELS[pcbuMatch.tier]}
+                  </span>
+                  <span className="text-[11px] font-mono text-teal-100">
+                    {filteredPcbuLabour.length} item{filteredPcbuLabour.length === 1 ? '' : 's'}
+                  </span>
+                </div>
+                <div className="p-2.5 bg-teal-50/50 border-b border-teal-100 grid grid-cols-1 sm:grid-cols-[200px_1fr] gap-2">
+                  <select
+                    value={pcbuLabourGroupFilter}
+                    onChange={(e) => setPcbuLabourGroupFilter(e.target.value)}
+                    aria-label="Filter PCBU labour group"
+                    className="h-9 px-2.5 text-xs bg-white border border-teal-200 rounded-lg focus:outline-none focus:border-teal-700"
+                  >
+                    <option value="ALL">All Groups ({parsedPcbu.labourGroups.length})</option>
+                    {parsedPcbu.labourGroups.map((g) => (
+                      <option key={g} value={g}>
+                        {g}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="relative">
+                    <Search
+                      className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="text"
+                      value={pcbuLabourQuery}
+                      onChange={(e) => setPcbuLabourQuery(e.target.value)}
+                      placeholder="Search PCBU labour (e.g. engine oil, brake, air filter)..."
+                      className="w-full h-9 pl-8 pr-3 text-xs bg-white border border-teal-200 rounded-lg focus:outline-none focus:border-teal-700"
+                    />
+                  </div>
+                </div>
+                <div className="max-h-60 overflow-y-auto divide-y divide-slate-100 bg-white">
+                  {filteredPcbuLabour.length === 0 ? (
+                    <div className="px-3.5 py-4 text-center text-xs text-slate-500">
+                      No PCBU labour items match this filter.
+                    </div>
+                  ) : (
+                    filteredPcbuLabour.map(({ entry, rate }) => {
+                      const alreadyAdded = existingLabourKeySet.has(
+                        normalizeLabourKey(entry.description)
+                      );
+                      return (
+                        <div
+                          key={entry.id}
+                          className="px-3.5 py-2 flex items-center justify-between gap-3 hover:bg-teal-50/40"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-medium text-slate-900 truncate">
+                              {entry.description}
+                            </div>
+                            <div className="text-[11px] text-teal-700">{entry.group}</div>
+                          </div>
+                          <div className="flex items-center gap-2.5 shrink-0">
+                            {isInHouse ? (
+                              <div className="text-right leading-tight">
+                                <span className="text-xs font-bold font-mono tabular-nums text-teal-800">
+                                  ৳{fmtInt(rate * 0.6)}
+                                </span>
+                                <span className="ml-1.5 text-[10px] font-mono line-through text-slate-400">
+                                  ৳{fmtInt(rate)}
+                                </span>
+                                <span className="ml-1 text-[10px] font-semibold text-emerald-700">
+                                  40% Dis.
+                                </span>
+                              </div>
+                            ) : (
+                              <span className="text-xs font-bold font-mono tabular-nums text-slate-900">
+                                ৳{fmtInt(rate)}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (alreadyAdded) return;
+                                setDraft((prev) => ({
+                                  ...prev,
+                                  labour: [
+                                    ...prev.labour,
+                                    {
+                                      id: makeId('lab'),
+                                      description: entry.description,
+                                      price: rate,
+                                      discountPct: prev.serviceMode === 'in_house' ? 40 : 0,
+                                    },
+                                  ],
+                                }));
+                              }}
+                              disabled={alreadyAdded}
+                              className={`h-7 px-2.5 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                                alreadyAdded
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-default'
+                                  : 'bg-teal-700 text-white hover:bg-teal-800'
+                              }`}
+                            >
+                              {alreadyAdded ? 'Added' : '+ Add'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-[1fr_160px_auto] gap-2.5 items-end">
               <label className="block">
@@ -1698,51 +2927,72 @@ export function EstimateDashboard({
 
             {draft.labour.length > 0 && (
               <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 overflow-hidden">
-                {draft.labour.map((l, idx) => (
-                  <div
-                    key={l.id}
-                    className="p-3 flex flex-col sm:flex-row sm:items-center gap-2.5 bg-white"
-                  >
-                    <span className="text-xs font-mono text-slate-500 w-6 shrink-0">
-                      {idx + 1}.
-                    </span>
-                    <input
-                      type="text"
-                      value={l.description}
-                      onChange={(e) => updateLabourLine(l.id, { description: e.target.value })}
-                      className="flex-1 h-10 px-2.5 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#1e40af]"
-                    />
-                    <div className="flex items-center gap-2 shrink-0">
+                {draft.labour.map((l, idx) => {
+                  const disPct = Number(l.discountPct) || 0;
+                  const netPrice = Math.max(0, l.price * (1 - disPct / 100));
+                  return (
+                    <div
+                      key={l.id}
+                      className="p-3 flex flex-col sm:flex-row sm:items-center gap-2.5 bg-white"
+                    >
+                      <span className="text-xs font-mono text-slate-500 w-6 shrink-0">
+                        {idx + 1}.
+                      </span>
                       <input
-                        type="number"
-                        min={0}
-                        step="any"
-                        inputMode="decimal"
-                        value={l.price}
-                        onChange={(e) =>
-                          updateLabourLine(l.id, {
-                            price: Math.max(0, Number.parseFloat(e.target.value) || 0),
-                          })
-                        }
-                        aria-label="Labour rate"
-                        className="w-28 h-10 px-2.5 text-sm font-mono tabular-nums text-right bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#1e40af]"
+                        type="text"
+                        value={l.description}
+                        onChange={(e) => updateLabourLine(l.id, { description: e.target.value })}
+                        className="flex-1 h-10 px-2.5 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#1e40af]"
                       />
-                      <button
-                        type="button"
-                        onClick={() => removeLabourLine(l.id)}
-                        aria-label="Remove labour line"
-                        className="w-9 h-9 inline-flex items-center justify-center text-slate-400 hover:text-red-600 rounded-lg cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" aria-hidden="true" />
-                      </button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <input
+                          type="number"
+                          min={0}
+                          step="any"
+                          inputMode="decimal"
+                          value={l.price}
+                          onChange={(e) =>
+                            updateLabourLine(l.id, {
+                              price: Math.max(0, Number.parseFloat(e.target.value) || 0),
+                            })
+                          }
+                          aria-label="Labour rate"
+                          className="w-28 h-10 px-2.5 text-sm font-mono tabular-nums text-right bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#1e40af]"
+                        />
+                        {disPct > 0 && (
+                          <div className="text-right min-w-[76px] leading-tight">
+                            <div className="text-[10px] font-semibold text-emerald-700">
+                              {fmtSmartDis(disPct)}% Dis.
+                            </div>
+                            <div className="text-xs font-bold font-mono tabular-nums text-slate-900">
+                              ৳{fmtInt(netPrice)}
+                            </div>
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => removeLabourLine(l.id)}
+                          aria-label="Remove labour line"
+                          className="w-9 h-9 inline-flex items-center justify-center text-slate-400 hover:text-red-600 rounded-lg cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
                 <div className="px-4 py-2.5 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-800 tabular-nums">
                   <span>Labour Total: ৳{fmtInt(totals.labourTotal)}</span>
-                  <span>Labour VAT (10%): ৳{fmtInt(totals.labourVat)}</span>
+                  {totals.labourDisAmt > 0 && (
+                    <span className="text-emerald-700">
+                      Dis: -৳{fmtInt(totals.labourDisAmt)} (Net ৳{fmtInt(totals.labourAfterDis)})
+                    </span>
+                  )}
+                  {!isInHouse && <span>Labour VAT (10%): ৳{fmtInt(totals.labourVat)}</span>}
                   <span className="text-[#1e40af]">
-                    Incl. VAT: ৳{fmtInt(totals.labourInclVat)}
+                    {isInHouse
+                      ? `After Dis: ৳${fmtInt(totals.labourAfterDis)}`
+                      : `Incl. VAT: ৳${fmtInt(totals.labourInclVat)}`}
                   </span>
                 </div>
               </div>
@@ -1827,39 +3077,72 @@ export function EstimateDashboard({
                   Quotation Summary
                 </h2>
                 <div className="divide-y divide-slate-100 text-xs sm:text-sm tabular-nums">
-                  <div className="py-1.5 flex items-center justify-between gap-2">
-                    <span className="text-slate-600">Total W/O VAT (Parts, Labour, Lub)</span>
-                    <span className="font-mono font-semibold text-slate-900">
-                      ৳{fmtInt(totals.grandTotalWoVat)}
-                    </span>
-                  </div>
-                  <div className="py-1.5 flex items-center justify-between gap-2">
-                    <span className="text-slate-600">Total Discount</span>
-                    <span className="font-mono font-semibold text-slate-900">
-                      ৳{fmtInt(totals.grandTotalDiscount)}
-                    </span>
-                  </div>
-                  <div className="py-1.5 flex items-center justify-between gap-2">
-                    <span className="text-slate-600">Parts VAT (F/Lub 15% · L 7.5%)</span>
-                    <span className="font-mono font-semibold text-slate-900">
-                      ৳{fmtInt(totals.partsVat)}
-                    </span>
-                  </div>
-                  <div className="py-1.5 flex items-center justify-between gap-2">
-                    <span className="text-slate-600">Labour VAT (10%)</span>
-                    <span className="font-mono font-semibold text-slate-900">
-                      ৳{fmtInt(totals.labourVat)}
-                    </span>
-                  </div>
+                  {isInHouse ? (
+                    <>
+                      <div className="py-1.5 flex items-center justify-between gap-2">
+                        <span className="text-slate-600">Sub Total (Spare · Incl. VAT)</span>
+                        <span className="font-mono font-semibold text-slate-900">
+                          ৳{fmtInt(totals.partsInclVat)}
+                        </span>
+                      </div>
+                      <div className="py-1.5 flex items-center justify-between gap-2">
+                        <span className="text-slate-600">Sub Total (Labor)</span>
+                        <span className="font-mono font-semibold text-slate-900">
+                          ৳{fmtInt(totals.labourTotal)}
+                        </span>
+                      </div>
+                      {totals.labourDisAmt > 0 && (
+                        <div className="py-1.5 flex items-center justify-between gap-2">
+                          <span className="text-emerald-700">Labor Discount (40%)</span>
+                          <span className="font-mono font-semibold text-emerald-700">
+                            -৳{fmtInt(totals.labourDisAmt)}
+                          </span>
+                        </div>
+                      )}
+                      <div className="py-1.5 flex items-center justify-between gap-2">
+                        <span className="text-slate-600">Sub Total (Labor After Dis.)</span>
+                        <span className="font-mono font-semibold text-slate-900">
+                          ৳{fmtInt(totals.labourAfterDis)}
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="py-1.5 flex items-center justify-between gap-2">
+                        <span className="text-slate-600">Total W/O VAT (Parts, Labour, Lub)</span>
+                        <span className="font-mono font-semibold text-slate-900">
+                          ৳{fmtInt(totals.grandTotalWoVat)}
+                        </span>
+                      </div>
+                      <div className="py-1.5 flex items-center justify-between gap-2">
+                        <span className="text-slate-600">Total Discount</span>
+                        <span className="font-mono font-semibold text-slate-900">
+                          ৳{fmtInt(totals.grandTotalDiscount)}
+                        </span>
+                      </div>
+                      <div className="py-1.5 flex items-center justify-between gap-2">
+                        <span className="text-slate-600">Parts VAT (F/Lub 15% · L 7.5%)</span>
+                        <span className="font-mono font-semibold text-slate-900">
+                          ৳{fmtInt(totals.partsVat)}
+                        </span>
+                      </div>
+                      <div className="py-1.5 flex items-center justify-between gap-2">
+                        <span className="text-slate-600">Labour VAT (10%)</span>
+                        <span className="font-mono font-semibold text-slate-900">
+                          ৳{fmtInt(totals.labourVat)}
+                        </span>
+                      </div>
+                    </>
+                  )}
                   <div className="pt-2.5 flex items-center justify-between gap-2 text-base font-bold text-slate-900">
                     <span>Final Quotation Amt</span>
                     <span className="font-mono text-[#1e40af]">
-                      ৳{fmtInt(totals.finalQuotationAmt)}
+                      ৳{fmtInt(displayFinalAmt)}
                     </span>
                   </div>
                 </div>
                 <div className="pt-2 text-xs text-slate-600 leading-relaxed">
-                  <span className="font-semibold text-slate-800">In-Word:</span> {totals.inWords}
+                  <span className="font-semibold text-slate-800">In-Word:</span> {displayInWords}
                 </div>
               </div>
 
@@ -1871,6 +3154,14 @@ export function EstimateDashboard({
                 >
                   <Eye className="w-4 h-4" aria-hidden="true" />
                   Preview A4
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportExcel}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 h-11 px-4 text-sm font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
+                  Export Excel
                 </button>
                 <button
                   type="button"
@@ -1891,7 +3182,7 @@ export function EstimateDashboard({
         <div className="min-w-0">
           <div className="text-[10px] font-medium text-slate-500">Final Quotation</div>
           <div className="text-base font-bold font-mono tabular-nums text-slate-900 leading-tight">
-            ৳{fmtInt(totals.finalQuotationAmt)}
+            ৳{fmtInt(displayFinalAmt)}
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -1921,6 +3212,7 @@ export function EstimateDashboard({
         labour={draft.labour}
         remarks={draft.remarks}
         signatory={draft.signatory}
+        serviceMode={serviceMode}
       />
     </div>
   );
@@ -2100,55 +3392,131 @@ function EditableGroupRows({
 function PartSearchOptionRow({
   item,
   active,
-  modelMatch,
+  matchTier = 'none',
+  serviceTag = '',
+  warehouseInfo = null,
+  isInHouse = false,
   onSelect,
 }: {
   item: AlternativeCodeEntry;
   active: boolean;
-  modelMatch?: boolean;
+  matchTier?: 'pcbu' | 'model' | 'similar' | 'alt' | 'none';
+  serviceTag?: string;
+  warehouseInfo?: { total: number; label: string; tooltip: string } | null;
+  isInHouse?: boolean;
   onSelect: () => void;
 }) {
+  const showAltHint =
+    item.altCode &&
+    item.altCode !== item.itemCode &&
+    item.altCode.trim() !== '0' &&
+    item.altCode.trim().toUpperCase() !== '#N/A' &&
+    item.altCode.trim().toUpperCase() !== 'N/A';
+
+  const branchQty = item.stockQty ?? 0;
+  const hasBranchStock = branchQty > 0;
+  const displayPrice = isInHouse
+    ? item.ptsPrice > 0
+      ? item.ptsPrice
+      : item.mrp > 0
+        ? item.mrp
+        : item.activePriceInclVat
+    : item.activePriceInclVat;
+  const displayOfferStatus: 'Offer' | 'No Offer' = isInHouse ? 'No Offer' : item.offerStatus;
+
   return (
     <button
       type="button"
       onClick={onSelect}
       className={`w-full text-left px-3 py-2.5 transition-colors cursor-pointer ${
-        active ? 'bg-blue-50' : modelMatch ? 'bg-emerald-50/40 hover:bg-emerald-50/70' : 'hover:bg-slate-50'
+        active
+          ? 'bg-blue-50'
+          : matchTier === 'pcbu'
+            ? 'bg-teal-50/45 hover:bg-teal-50/80'
+            : matchTier === 'model'
+              ? 'bg-emerald-50/40 hover:bg-emerald-50/70'
+              : matchTier === 'similar'
+                ? 'bg-amber-50/35 hover:bg-amber-50/70'
+                : matchTier === 'alt'
+                  ? 'bg-violet-50/40 hover:bg-violet-50/75'
+                  : 'hover:bg-slate-50'
       }`}
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-bold font-mono text-slate-900">
-          {item.itemCode}
-          {item.flType && (
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="text-xs font-bold font-mono text-slate-900">
+            {item.itemCode}
+            {item.flType && (
+              <span
+                className={`ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-bold align-middle ${
+                  item.flType === 'F'
+                    ? 'bg-blue-100 text-[#1e40af]'
+                    : 'bg-amber-100 text-amber-900'
+                }`}
+              >
+                {item.flType}
+              </span>
+            )}
+            {matchTier === 'pcbu' && (
+              <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-semibold font-sans align-middle bg-teal-100 text-teal-800">
+                PCBU
+              </span>
+            )}
+            {matchTier === 'model' && (
+              <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-semibold font-sans align-middle bg-emerald-100 text-emerald-800">
+                Model
+              </span>
+            )}
+            {matchTier === 'similar' && (
+              <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-semibold font-sans align-middle bg-amber-100 text-amber-900">
+                Similar Model
+              </span>
+            )}
+            {matchTier === 'alt' && (
+              <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-semibold font-sans align-middle bg-violet-100 text-violet-800">
+                Alternative Code
+              </span>
+            )}
+            {serviceTag && (
+              <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-semibold font-sans align-middle bg-sky-100 text-sky-800 border border-sky-200">
+                {serviceTag}
+              </span>
+            )}
+            {showAltHint && (
+              <span className="font-normal text-slate-400 ml-1.5">Alt: {item.altCode}</span>
+            )}
+          </div>
+          <div className="text-xs text-slate-700 truncate mt-0.5">{item.description || '—'}</div>
+        </div>
+        <div className="flex flex-col items-end shrink-0">
+          <span className="text-xs font-bold font-mono tabular-nums text-[#1e40af]">
+            {displayPrice > 0 ? `৳${fmtInt(displayPrice)}` : 'No price'}
+          </span>
+          {warehouseInfo !== null && (
             <span
-              className={`ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-bold align-middle ${
-                item.flType === 'F'
-                  ? 'bg-blue-100 text-[#1e40af]'
-                  : 'bg-amber-100 text-amber-900'
+              title={warehouseInfo.tooltip}
+              className={`mt-0.5 text-[10px] font-mono tabular-nums leading-snug text-right max-w-[260px] ${
+                warehouseInfo.total > 0
+                  ? 'font-bold text-emerald-700'
+                  : 'font-medium text-slate-400'
               }`}
             >
-              {item.flType}
+              {warehouseInfo.label}
             </span>
           )}
-          {modelMatch && (
-            <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-semibold font-sans align-middle bg-emerald-100 text-emerald-800">
-              Model
-            </span>
-          )}
-          {item.altCode && item.altCode !== item.itemCode && (
-            <span className="font-normal text-slate-400 ml-1.5">Alt: {item.altCode}</span>
-          )}
-        </span>
-        <span className="text-xs font-bold font-mono tabular-nums text-[#1e40af] shrink-0">
-          {item.activePriceInclVat > 0 ? `৳${fmtInt(item.activePriceInclVat)}` : 'No price'}
-        </span>
+        </div>
       </div>
-      <div className="text-xs text-slate-700 truncate mt-0.5">{item.description || '—'}</div>
-      <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-1.5 tabular-nums">
+      <div className="text-[11px] text-slate-500 mt-1 flex flex-wrap items-center gap-x-1.5 tabular-nums">
         {item.source === 'branch_stock' && (
           <>
-            <span className="font-medium text-slate-700">
-              Stock {fmtSmartQty(item.stockQty ?? 0)}
+            <span
+              className={
+                hasBranchStock
+                  ? 'font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-px rounded'
+                  : 'font-medium text-slate-400'
+              }
+            >
+              Stock {fmtSmartQty(branchQty)}
             </span>
             <span aria-hidden="true">·</span>
           </>
@@ -2159,14 +3527,15 @@ function PartSearchOptionRow({
         <span aria-hidden="true">·</span>
         <span
           className={
-            item.offerStatus === 'Offer' ? 'font-semibold text-emerald-700' : 'text-slate-600'
+            displayOfferStatus === 'Offer' ? 'font-semibold text-emerald-700' : 'text-slate-600'
           }
         >
-          {item.offerStatus}
+          {displayOfferStatus}
         </span>
         <span aria-hidden="true">·</span>
         <span>VAT {item.vatRate === 0.075 ? '7.5%' : '15%'}</span>
-        {item.source === 'branch_stock' &&
+        {!isInHouse &&
+          item.source === 'branch_stock' &&
           item.offerStatus === 'Offer' &&
           item.ptsPrice > 0 &&
           item.ptsPrice !== item.activePriceInclVat && (

@@ -899,6 +899,63 @@
   }
 }
 
+/* Dedicated A4 Portrait print styling for Local Purchase Voucher */
+@page grv-voucher-portrait {
+  size: A4 portrait;
+  margin: 12mm 12mm;
+}
+
+.grv-voucher-table {
+  border-collapse: collapse;
+  width: 100%;
+  table-layout: fixed;
+}
+
+.grv-voucher-table th,
+.grv-voucher-table td {
+  border: 1px solid #000000;
+  padding: 5px 6px;
+  vertical-align: middle;
+}
+
+@media print {
+  .grv-voucher-print {
+    page: grv-voucher-portrait;
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-height: 0 !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    break-after: avoid;
+    page-break-after: avoid;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .grv-voucher-table th,
+  .grv-voucher-table td {
+    border: 1px solid #000000 !important;
+    color: #000000 !important;
+    background: #ffffff !important;
+    overflow-wrap: break-word !important;
+    word-break: normal !important;
+  }
+
+  .grv-voucher-table th {
+    font-weight: 700 !important;
+    background: #f1f5f9 !important;
+  }
+
+  .grv-voucher-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+
 /* Dedicated A4 Portrait Fit-to-Width print styling for Workshop Estimate / Quotation */
 @page estimate-portrait {
   size: A4 portrait;

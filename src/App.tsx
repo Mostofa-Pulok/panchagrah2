@@ -94,6 +94,7 @@ import {
   type ParsedBranchEstimateStock,
   type ParsedModelPartsMap,
 } from './utils/estimateEngine';
+import { parsePcbuTab, type ParsedPcbuData } from './utils/pcbuEngine';
 import { FloatingChatWidget } from './components/FloatingChatWidget';
 import { SignedOutScreen } from './components/SignedOutScreen';
 import {
@@ -108,7 +109,7 @@ import { JobCardsView } from './components/JobCardsView';
 import { ItemCatalogView } from './components/ItemCatalogView';
 import { SheetSetupPanel } from './components/SheetSetupPanel';
 import { InventoryDashboard } from './components/InventoryDashboard';
-import { GrvDashboard } from './components/GrvDashboard';
+import { GrvDashboard, touchGrvSessionActivity } from './components/GrvDashboard';
 import { EstimateDashboard } from './components/EstimateDashboard';
 import { VehicleInfoDashboard } from './components/VehicleInfoDashboard';
 import { ServicingDashboard } from './components/ServicingDashboard';
@@ -297,6 +298,26 @@ export default function App() {
     isDailyAccessUnlocked()
   );
 
+  // Track user activity across all tabs so unlocked GRV stays open while working (locks after 60m idle)
+  useEffect(() => {
+    const events: (keyof WindowEventMap)[] = [
+      'pointerdown',
+      'keydown',
+      'mousemove',
+      'scroll',
+      'touchstart',
+    ];
+    const onActivity = () => touchGrvSessionActivity();
+    for (const ev of events) {
+      window.addEventListener(ev, onActivity, { passive: true });
+    }
+    return () => {
+      for (const ev of events) {
+        window.removeEventListener(ev, onActivity);
+      }
+    };
+  }, []);
+
   // Direct Google Sheets (Apps Script) payload & loading state
   const [isInitializing, setIsInitializing] = useState(true);
   const [showBootSplash, setShowBootSplash] = useState(true);
@@ -325,6 +346,7 @@ export default function App() {
   const [parsedGrv, setParsedGrv] = useState<ParsedGrvReceipt | null>(null);
   const [parsedAlternativeCode, setParsedAlternativeCode] = useState<ParsedAlternativeCode | null>(null);
   const [parsedModelParts, setParsedModelParts] = useState<ParsedModelPartsMap | null>(null);
+  const [parsedPcbu, setParsedPcbu] = useState<ParsedPcbuData | null>(null);
   const [parsedPanchagarhEstimateStock, setParsedPanchagarhEstimateStock] =
     useState<ParsedBranchEstimateStock | null>(null);
   const [parsedTongiEstimateStock, setParsedTongiEstimateStock] =
@@ -433,6 +455,7 @@ export default function App() {
         detected.alternativeCodeTab
       );
       const modelPartsTab = resolveTab(preferred?.modelPartsTab, detected.modelPartsTab);
+      const pcbuTab = resolveTab(preferred?.pcbuTab, detected.pcbuTab);
       const tongiStockTab = resolveTab(preferred?.tongiStockTab, detected.tongiStockTab);
       const tongiOpenJobCardTab = resolveTab(
         preferred?.tongiOpenJobCardTab,
@@ -453,6 +476,7 @@ export default function App() {
       const grvChanged = shouldParse(grvReceiptTab);
       const altChanged = shouldParse(alternativeCodeTab) || stockChanged || issueChanged;
       const modelPartsChanged = shouldParse(modelPartsTab);
+      const pcbuChanged = shouldParse(pcbuTab);
       const panchEstimateChanged = stockChanged || issueChanged;
       const tongiStockChanged = shouldParse(tongiStockTab);
       const tongiEstimateChanged = tongiStockChanged || issueChanged;
@@ -469,6 +493,7 @@ export default function App() {
       const grvRows = grvReceiptTab ? payload.tabs[grvReceiptTab] ?? null : null;
       const altCodeRows = alternativeCodeTab ? payload.tabs[alternativeCodeTab] ?? null : null;
       const modelPartsRows = modelPartsTab ? payload.tabs[modelPartsTab] ?? null : null;
+      const pcbuRows = pcbuTab ? payload.tabs[pcbuTab] ?? null : null;
       const tongiStockRows = tongiStockTab ? payload.tabs[tongiStockTab] ?? null : null;
       const tongiOpenJobCardRows = tongiOpenJobCardTab
         ? payload.tabs[tongiOpenJobCardTab] ?? null
@@ -559,6 +584,14 @@ export default function App() {
         setParsedModelParts(null);
       }
 
+      if (pcbuChanged) {
+        const nextParsedPcbu =
+          pcbuRows && pcbuTab ? parsePcbuTab(pcbuRows, pcbuTab) : null;
+        setParsedPcbu(nextParsedPcbu);
+      } else if (!pcbuTab) {
+        setParsedPcbu(null);
+      }
+
       if (panchEstimateChanged) {
         const nextParsedPanchagarhEstimateStock =
           currentStockRows && currentStockTab
@@ -624,6 +657,7 @@ export default function App() {
         grvReceiptTab,
         alternativeCodeTab,
         modelPartsTab,
+        pcbuTab,
         tongiStockTab,
         tongiOpenJobCardTab,
         tongiIssueReportTab,
@@ -969,6 +1003,7 @@ export default function App() {
     setParsedGrv(null);
     setParsedAlternativeCode(null);
     setParsedModelParts(null);
+    setParsedPcbu(null);
     setParsedPanchagarhEstimateStock(null);
     setParsedTongiEstimateStock(null);
     setParsedTongiCurrentStock(null);
@@ -1001,6 +1036,7 @@ export default function App() {
       grvReceiptTab: '',
       alternativeCodeTab: '',
       modelPartsTab: '',
+      pcbuTab: '',
       tongiStockTab: '',
       tongiOpenJobCardTab: '',
       tongiIssueReportTab: '',
@@ -1695,6 +1731,7 @@ export default function App() {
           <EstimateDashboard
             parsedAlternativeCode={parsedAlternativeCode}
             parsedModelParts={parsedModelParts}
+            parsedPcbu={parsedPcbu}
             parsedCurrentStock={parsedCurrentStock}
             panchagarhBranchStock={parsedPanchagarhEstimateStock}
             tongiBranchStock={parsedTongiEstimateStock}
